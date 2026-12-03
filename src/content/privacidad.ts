@@ -21,7 +21,7 @@ export const PRIVACIDAD: Record<"ca" | "es" | "en", Privacidad> = {
       {
         h: "Qui tracta les teves dades",
         p: [
-          "Grupo Daco BCN, S.L. (NIF B16965584), amb domicili al carrer del Consell de Cent, 245 bis, 08011 Barcelona, titular del bar Corte de Manga (carrer del Comte d’Urgell, 108, 08011 Barcelona). Contacte: cortedemangabcn@gmail.com.",
+          "Grupo Daco BCN, S.L. (NIF B16965584), amb domicili al carrer del Consell de Cent, 245 bis, 08011 Barcelona, titular del bar Corte de Manga (carrer del Comte d’Urgell, 108, 08015 Barcelona). Contacte: cortedemangabcn@gmail.com.",
         ],
       },
       {
@@ -95,7 +95,7 @@ export const PRIVACIDAD: Record<"ca" | "es" | "en", Privacidad> = {
       {
         h: "Quién trata tus datos",
         p: [
-          "Grupo Daco BCN, S.L. (NIF B16965584), con domicilio en Carrer del Consell de Cent, 245 bis, 08011 Barcelona, titular del bar Corte de Manga (Carrer del Comte d’Urgell, 108, 08011 Barcelona). Contacto: cortedemangabcn@gmail.com.",
+          "Grupo Daco BCN, S.L. (NIF B16965584), con domicilio en Carrer del Consell de Cent, 245 bis, 08011 Barcelona, titular del bar Corte de Manga (Carrer del Comte d’Urgell, 108, 08015 Barcelona). Contacto: cortedemangabcn@gmail.com.",
         ],
       },
       {
@@ -169,7 +169,7 @@ export const PRIVACIDAD: Record<"ca" | "es" | "en", Privacidad> = {
       {
         h: "Who handles your data",
         p: [
-          "Grupo Daco BCN, S.L. (tax ID B16965584), registered at Carrer del Consell de Cent, 245 bis, 08011 Barcelona, which runs the Corte de Manga bar (Carrer del Comte d’Urgell, 108, 08011 Barcelona). Contact: cortedemangabcn@gmail.com.",
+          "Grupo Daco BCN, S.L. (tax ID B16965584), registered at Carrer del Consell de Cent, 245 bis, 08011 Barcelona, which runs the Corte de Manga bar (Carrer del Comte d’Urgell, 108, 08015 Barcelona). Contact: cortedemangabcn@gmail.com.",
         ],
       },
       {

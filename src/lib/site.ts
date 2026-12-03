@@ -23,7 +23,7 @@ export function formatPhone(raw: string): string {
 export const PHONE_DISPLAY = formatPhone(RESTAURANT_PHONE);
 
 // Dirección tal como sale en la web y en la carta
-export const ADDRESS = { street: "Carrer del Comte d’Urgell, 108", city: "08011 Barcelona" } as const;
+export const ADDRESS = { street: "Carrer del Comte d’Urgell, 108", city: "08015 Barcelona" } as const;
 
 export function waLink(text?: string): string {
   return `https://wa.me/${SITE.whatsapp}${text ? `?text=${encodeURIComponent(text)}` : ""}`;

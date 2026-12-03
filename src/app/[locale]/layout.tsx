@@ -88,7 +88,7 @@ const jsonLd = {
     "@type": "PostalAddress",
     streetAddress: "Carrer del Comte d'Urgell, 108",
     addressLocality: "Barcelona",
-    postalCode: "08011",
+    postalCode: "08015",
     addressRegion: "Catalunya",
     addressCountry: "ES",
   },

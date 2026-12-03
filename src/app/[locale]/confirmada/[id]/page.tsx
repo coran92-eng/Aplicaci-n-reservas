@@ -144,7 +144,7 @@ export default async function ConfirmadaPage({
               {t("address")}
             </a>
           </div>
-          <p className="cdm-t" style={{ marginTop: 12, fontSize: "0.9375rem" }}>Carrer del Comte d’Urgell, 108 · 08011 Barcelona</p>
+          <p className="cdm-t" style={{ marginTop: 12, fontSize: "0.9375rem" }}>Carrer del Comte d’Urgell, 108 · 08015 Barcelona</p>
         </div>
         <p className="cdm-center" style={{ marginTop: 18 }}>
           <Link href={`/${locale}`} className="cdm-link">{t("back_home")}</Link>
