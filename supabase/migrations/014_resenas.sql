@@ -1,6 +1,7 @@
 -- Correo de opinión después de la visita (src/app/api/cron/resenas) y escaneos de los QR de las mesas.
 -- Las tres tablas son solo del servidor: RLS activado y sin políticas (solo entra la service role).
 -- Mientras no exista esta migración, el cron no envía nada y el panel no muestra el contador.
+-- El envío automático se enciende y se apaga en el panel (Registro → Opiniones): configuracion.resenas_email_activo.
 
 -- Un envío por reserva. El token va en los enlaces del correo: cuenta el clic del botón y sirve para la baja.
 CREATE TABLE IF NOT EXISTS resena_envios (
@@ -35,3 +36,7 @@ CREATE INDEX IF NOT EXISTS idx_opinion_clics_created ON opinion_clics (created_a
 ALTER TABLE resena_envios ENABLE ROW LEVEL SECURITY;
 ALTER TABLE email_bajas   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE opinion_clics ENABLE ROW LEVEL SECURITY;
+
+-- Interruptor del correo automático (panel → Registro → Opiniones). Empieza apagado.
+INSERT INTO configuracion (clave, valor) VALUES ('resenas_email_activo', 'false'::jsonb)
+ON CONFLICT (clave) DO NOTHING;

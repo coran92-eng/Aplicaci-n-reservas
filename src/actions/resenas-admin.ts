@@ -1,6 +1,9 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { requireAdmin } from "@/lib/require-admin";
+import { createServiceClient } from "@/lib/supabase/server";
+import { CLAVE_INTERRUPTOR } from "@/lib/resenas-db";
 import { sendReviewRequestEmail } from "@/lib/emails";
 import { CORTE_MISMO_DIA, TOKEN_PRUEBA, emailValido, resenaUrls, type Servicio } from "@/lib/resenas";
 import { addDaysToDate, todayBarcelona } from "@/lib/utils";
@@ -43,4 +46,18 @@ export async function enviarPruebaResena(input: {
     console.error("[RESENAS] Falló el correo de prueba:", err);
     return { ok: false, error: err instanceof Error ? err.message : String(err) };
   }
+}
+
+/** Interruptor del correo de opinión automático (panel → Registro → Opiniones). */
+export async function cambiarCorreoOpinion(activo: boolean): Promise<{ ok: boolean }> {
+  await requireAdmin();
+  const { error } = await createServiceClient()
+    .from("configuracion")
+    .upsert({ clave: CLAVE_INTERRUPTOR, valor: activo, updated_at: new Date().toISOString() }, { onConflict: "clave" });
+  if (error) {
+    console.error("[RESENAS] No se pudo cambiar el interruptor:", error);
+    return { ok: false };
+  }
+  revalidatePath("/admin/registro");
+  return { ok: true };
 }

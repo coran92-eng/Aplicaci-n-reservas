@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
 import { sendReviewRequestEmail } from "@/lib/emails";
+import { correoOpinionActivo } from "@/lib/resenas-db";
 import { addDaysToDate, todayBarcelona } from "@/lib/utils";
 import {
   CORTE_MISMO_DIA,
@@ -22,7 +23,8 @@ import {
 //     y, por si la del mediodía falló, lo de ayer que siga pendiente.
 // Solo reservas que vinieron o siguen confirmadas (nunca no-show, canceladas ni rechazadas),
 // nunca a quien se dio de baja y como mucho una vez cada seis meses por email.
-// Mientras RESENAS_EMAIL_ACTIVO no valga "1" no envía nada: solo cuenta a quién iría (sale en los logs).
+// Mientras el interruptor del panel esté apagado (Registro → Opiniones) no envía nada:
+// solo cuenta a quién iría y lo deja en los logs. RESENAS_EMAIL_ACTIVO=1/0 en Vercel manda sobre el panel.
 
 export type PasadaResenas = "mediodia" | "tarde";
 
@@ -50,7 +52,7 @@ export async function pasadaResenas(request: Request, pasada: PasadaResenas): Pr
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const activo = process.env.RESENAS_EMAIL_ACTIVO === "1";
+  const { activo } = await correoOpinionActivo();
   const hoy = todayBarcelona();
   const ayer = addDaysToDate(hoy, -1);
   const supabase = createServiceClient();
@@ -138,7 +140,7 @@ export async function pasadaResenas(request: Request, pasada: PasadaResenas): Pr
       }, {}),
       saltadas,
     };
-    console.log(`[RESENAS] Simulación de la pasada «${pasada}» (RESENAS_EMAIL_ACTIVO no está a 1):`, JSON.stringify(resumen));
+    console.log(`[RESENAS] Simulación de la pasada «${pasada}» (correo automático apagado):`, JSON.stringify(resumen));
     return NextResponse.json(resumen);
   }
 

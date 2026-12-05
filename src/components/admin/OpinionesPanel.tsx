@@ -1,5 +1,7 @@
 import { createServiceClient } from "@/lib/supabase/server";
 import { ResenaPrueba } from "@/components/admin/ResenaPrueba";
+import { InterruptorOpinion } from "@/components/admin/InterruptorOpinion";
+import { correoOpinionActivo } from "@/lib/resenas-db";
 
 // Correo de opinión y QR de las mesas: lo que ha pasado en los últimos 30 días.
 // Para ver si funciona, compáralo cada semana con las opiniones nuevas de la ficha de Google.
@@ -18,12 +20,13 @@ const DIAS = 30;
 export async function OpinionesPanel() {
   const supabase = createServiceClient();
   const desde = new Date(Date.now() - DIAS * 24 * 60 * 60 * 1000).toISOString();
-  const [env, bajas, qr] = await Promise.all([
+  const [env, bajas, qr, interruptor] = await Promise.all([
     supabase.from("resena_envios").select("destino, clic_at").gte("enviado_at", desde).limit(5000),
     supabase.from("email_bajas").select("email", { count: "exact", head: true }).gte("created_at", desde),
     supabase.from("opinion_clics").select("origen").gte("created_at", desde).limit(20000),
+    correoOpinionActivo(),
   ]);
-  const activo = process.env.RESENAS_EMAIL_ACTIVO === "1";
+  const { activo, fijadoEnVercel } = interruptor;
   const sinTablas = !!(env.error || bajas.error || qr.error);
 
   const envios = (env.data ?? []) as { destino: string; clic_at: string | null }[];
@@ -48,6 +51,8 @@ export async function OpinionesPanel() {
           Correo automático {activo ? "encendido" : "apagado"}
         </span>
       </div>
+
+      {!sinTablas && <InterruptorOpinion activo={activo} fijadoEnVercel={fijadoEnVercel} />}
 
       {sinTablas ? (
         <p className="text-xs text-gray-500">

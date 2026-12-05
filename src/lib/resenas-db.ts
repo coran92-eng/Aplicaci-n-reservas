@@ -63,3 +63,26 @@ export async function apuntarOrigen(origen: string): Promise<void> {
     console.error("[RESENAS] No se pudo apuntar el escaneo:", err);
   }
 }
+
+/** Clave de configuracion con el interruptor del correo automático (migración 014). */
+export const CLAVE_INTERRUPTOR = "resenas_email_activo";
+
+/**
+ * Si el correo de opinión automático está encendido. Se cambia en el panel (Registro → Opiniones).
+ * RESENAS_EMAIL_ACTIVO=1 o =0 en Vercel manda sobre el panel (para apagarlo todo de golpe si hiciera falta).
+ * Ante cualquier error, apagado.
+ */
+export async function correoOpinionActivo(): Promise<{ activo: boolean; fijadoEnVercel: boolean }> {
+  const env = process.env.RESENAS_EMAIL_ACTIVO;
+  if (env === "1" || env === "0") return { activo: env === "1", fijadoEnVercel: true };
+  try {
+    const { data, error } = await createServiceClient()
+      .from("configuracion")
+      .select("valor")
+      .eq("clave", CLAVE_INTERRUPTOR)
+      .maybeSingle();
+    return { activo: !error && data?.valor === true, fijadoEnVercel: false };
+  } catch {
+    return { activo: false, fijadoEnVercel: false };
+  }
+}
