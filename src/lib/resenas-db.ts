@@ -1,6 +1,6 @@
 // Acceso a las tablas del correo de opinión (supabase/migrations/014_resenas.sql). Solo servidor.
 import { createServiceClient } from "@/lib/supabase/server";
-import { TOKEN_PRUEBA, TOKEN_RE, esDestino, normalizaEmail, type Destino } from "@/lib/resenas";
+import { TOKEN_PRUEBA, TOKEN_RE, emailValido, esDestino, normalizaEmail, type Destino } from "@/lib/resenas";
 
 export interface EnvioResena {
   id: string;
@@ -84,5 +84,52 @@ export async function correoOpinionActivo(): Promise<{ activo: boolean; fijadoEn
     return { activo: !error && data?.valor === true, fijadoEnVercel: false };
   } catch {
     return { activo: false, fijadoEnVercel: false };
+  }
+}
+
+/** Email al que va una muestra (la primera de cada pasada, con enlaces de prueba) para revisar el correo real. */
+export const CLAVE_COPIA = "resenas_email_copia";
+/** Resumen de la última pasada del cron: el panel lo enseña y sirve para saber que el cron funciona. */
+export const CLAVE_ULTIMA = "resenas_ultima_pasada";
+
+async function leerConfig(clave: string): Promise<unknown> {
+  try {
+    const { data, error } = await createServiceClient().from("configuracion").select("valor").eq("clave", clave).maybeSingle();
+    return error ? null : data?.valor ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function leerCopiaMuestra(): Promise<string | null> {
+  const v = await leerConfig(CLAVE_COPIA);
+  return typeof v === "string" && emailValido(v) ? v.trim() : null;
+}
+
+export interface UltimaPasada {
+  at: string;
+  pasada: string;
+  activo: boolean;
+  enviaria?: number;
+  sent?: number;
+  failed?: number;
+  muestra?: string | null;
+  error?: string;
+}
+
+export async function leerUltimaPasada(): Promise<UltimaPasada | null> {
+  const v = await leerConfig(CLAVE_ULTIMA);
+  return v && typeof v === "object" && "at" in (v as object) ? (v as UltimaPasada) : null;
+}
+
+/** Nunca lanza: apuntar la pasada no puede romper el envío. */
+export async function guardarUltimaPasada(valor: UltimaPasada): Promise<void> {
+  try {
+    const { error } = await createServiceClient()
+      .from("configuracion")
+      .upsert({ clave: CLAVE_ULTIMA, valor, updated_at: new Date().toISOString() }, { onConflict: "clave" });
+    if (error) console.error("[RESENAS] No se pudo apuntar la pasada:", error);
+  } catch (err) {
+    console.error("[RESENAS] No se pudo apuntar la pasada:", err);
   }
 }

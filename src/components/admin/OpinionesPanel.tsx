@@ -1,7 +1,7 @@
 import { createServiceClient } from "@/lib/supabase/server";
 import { ResenaPrueba } from "@/components/admin/ResenaPrueba";
 import { InterruptorOpinion } from "@/components/admin/InterruptorOpinion";
-import { correoOpinionActivo } from "@/lib/resenas-db";
+import { correoOpinionActivo, leerCopiaMuestra, leerUltimaPasada } from "@/lib/resenas-db";
 
 // Correo de opinión y QR de las mesas: lo que ha pasado en los últimos 30 días.
 // Para ver si funciona, compáralo cada semana con las opiniones nuevas de la ficha de Google.
@@ -27,6 +27,7 @@ export async function OpinionesPanel() {
     correoOpinionActivo(),
   ]);
   const { activo, fijadoEnVercel } = interruptor;
+  const [ultima, copia] = await Promise.all([leerUltimaPasada(), leerCopiaMuestra()]);
   const sinTablas = !!(env.error || bajas.error || qr.error);
 
   const envios = (env.data ?? []) as { destino: string; clic_at: string | null }[];
@@ -53,6 +54,13 @@ export async function OpinionesPanel() {
       </div>
 
       {!sinTablas && <InterruptorOpinion activo={activo} fijadoEnVercel={fijadoEnVercel} />}
+
+      {!sinTablas && (
+        <p className="text-[11px] text-gray-500">
+          {ultima ? <>Última pasada: {fechaHora(ultima.at)} ({ultima.pasada === "mediodia" ? "mediodía" : "tarde"}) · {resumenPasada(ultima)}</> : "El cron aún no ha pasado (12:00 y 18:00)."}
+          {copia ? <> · muestra a {copia}</> : null}
+        </p>
+      )}
 
       {sinTablas ? (
         <p className="text-xs text-gray-500">
@@ -93,6 +101,18 @@ export async function OpinionesPanel() {
       </details>
     </section>
   );
+}
+
+function fechaHora(iso: string): string {
+  return new Date(iso).toLocaleString("es-ES", {
+    timeZone: "Europe/Madrid", weekday: "short", day: "numeric", month: "numeric", hour: "2-digit", minute: "2-digit",
+  });
+}
+
+function resumenPasada(u: { activo: boolean; enviaria?: number; sent?: number; failed?: number; error?: string }): string {
+  if (u.error) return `error: ${u.error}`;
+  if (!u.activo) return `apagado: habría enviado ${u.enviaria ?? 0}`;
+  return `enviados ${u.sent ?? 0}${u.failed ? `, fallos ${u.failed}` : ""}`;
 }
 
 function Cifra({ valor, etiqueta }: { valor: number; etiqueta: string }) {

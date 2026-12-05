@@ -2,10 +2,11 @@ import { randomBytes } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
 import { sendReviewRequestEmail } from "@/lib/emails";
-import { correoOpinionActivo } from "@/lib/resenas-db";
+import { correoOpinionActivo, guardarUltimaPasada, leerCopiaMuestra } from "@/lib/resenas-db";
 import { addDaysToDate, todayBarcelona } from "@/lib/utils";
 import {
   CORTE_MISMO_DIA,
+  TOKEN_PRUEBA,
   RESENA_INTERVALO_DIAS,
   destinoPorIdioma,
   emailValido,
@@ -33,6 +34,18 @@ const PAUSA_MS = 600;
 const MAX_POR_PASADA = 60;
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+/** Lo de hoy solo si empezó hace al menos este tiempo (por si el cron pasara antes de hora). */
+const MIN_DESDE_INICIO = 180;
+
+/** Hora de Barcelona ahora mismo, en minutos desde medianoche */
+function minutosBarcelona(): number {
+  const [h, m] = new Intl.DateTimeFormat("en-GB", {
+    timeZone: "Europe/Madrid", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+  }).format(new Date()).split(":").map(Number);
+  return h * 60 + m;
+}
+const aMinutos = (hhmm: string) => Number(hhmm.slice(0, 2)) * 60 + Number(hhmm.slice(3, 5));
 
 interface Fila {
   id: string;
@@ -67,16 +80,19 @@ export async function pasadaResenas(request: Request, pasada: PasadaResenas): Pr
 
   if (error) {
     console.error("[RESENAS] Error leyendo reservas:", error);
+    await guardarUltimaPasada({ at: new Date().toISOString(), pasada, activo, error: error.message });
     return NextResponse.json({ error: error.message }, { status: 500 });
   }
 
   const filas = (data ?? []) as Fila[];
-  // Hoy: solo lo que empezó antes del corte (la franja de las 00:xx es la noche de hoy: va mañana)
+  // Hoy: solo lo que empezó antes del corte y hace al menos 3 horas
+  // (la franja de las 00:xx es la noche de hoy: va mañana)
+  const ahora = minutosBarcelona();
   const yaTerminada = (r: Fila) => {
     if (r.fecha === ayer) return true;
     if (pasada === "mediodia") return false; // lo de hoy, siempre en la pasada de la tarde o mañana
     const hhmm = r.hora.slice(0, 5);
-    return hhmm >= "06:00" && hhmm < CORTE_MISMO_DIA;
+    return hhmm >= "06:00" && hhmm < CORTE_MISMO_DIA && ahora - aMinutos(hhmm) >= MIN_DESDE_INICIO;
   };
   const conEmail = (r: Fila) => !!r.email && emailValido(r.email);
   const candidatas = filas.filter((r) => yaTerminada(r) && conEmail(r));
@@ -105,6 +121,7 @@ export async function pasadaResenas(request: Request, pasada: PasadaResenas): Pr
   if (errLectura) {
     // Sin las tablas de 014_resenas.sql no se puede saber a quién ya se le escribió: no se envía nada
     console.error("[RESENAS] Error leyendo envíos o bajas:", errLectura);
+    await guardarUltimaPasada({ at: new Date().toISOString(), pasada, activo, error: errLectura.message });
     return NextResponse.json({ error: errLectura.message }, { status: 500 });
   }
 
@@ -127,6 +144,26 @@ export async function pasadaResenas(request: Request, pasada: PasadaResenas): Pr
     else cola.push({ email, r });
   }
 
+  // Muestra para el bar: la primera de la cola, con enlaces de prueba (no cuentan ni dan de baja a nadie).
+  // Va también con el correo apagado: así se ve el correo real antes de encenderlo.
+  const copia = await leerCopiaMuestra();
+  let muestra: string | null = null;
+  if (copia && cola.length > 0) {
+    const { r } = cola[0];
+    const idioma = r.idioma === "ca" || r.idioma === "en" ? r.idioma : "es";
+    try {
+      await sendReviewRequestEmail({
+        nombre: r.nombre, email: copia, idioma, fecha: r.fecha, hora: r.hora, personas: r.personas, hoy,
+        ...resenaUrls(TOKEN_PRUEBA, idioma),
+        asuntoPrefijo: "[Muestra para el bar] ",
+      });
+      muestra = copia;
+      await sleep(PAUSA_MS);
+    } catch (err) {
+      console.error("[RESENAS] Falló la muestra para el bar:", err);
+    }
+  }
+
   if (!activo) {
     const resumen = {
       activo: false,
@@ -141,7 +178,8 @@ export async function pasadaResenas(request: Request, pasada: PasadaResenas): Pr
       saltadas,
     };
     console.log(`[RESENAS] Simulación de la pasada «${pasada}» (correo automático apagado):`, JSON.stringify(resumen));
-    return NextResponse.json(resumen);
+    await guardarUltimaPasada({ at: new Date().toISOString(), pasada, activo: false, enviaria: cola.length, muestra });
+    return NextResponse.json({ ...resumen, muestra });
   }
 
   let sent = 0;
@@ -186,7 +224,8 @@ export async function pasadaResenas(request: Request, pasada: PasadaResenas): Pr
     await sleep(PAUSA_MS);
   }
 
-  const resumen = { activo: true, pasada, hoy, sent, failed, saltadas };
+  const resumen = { activo: true, pasada, hoy, sent, failed, saltadas, muestra };
   console.log(`[RESENAS] Pasada «${pasada}»:`, JSON.stringify(resumen));
+  await guardarUltimaPasada({ at: new Date().toISOString(), pasada, activo: true, sent, failed, muestra });
   return NextResponse.json(resumen, { status: failed > 0 ? 500 : 200 });
 }
