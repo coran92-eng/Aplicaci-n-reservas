@@ -1,0 +1,186 @@
+import { randomBytes } from "node:crypto";
+import { NextResponse } from "next/server";
+import { createServiceClient } from "@/lib/supabase/server";
+import { sendReviewRequestEmail } from "@/lib/emails";
+import { addDaysToDate, todayBarcelona } from "@/lib/utils";
+import {
+  CORTE_MISMO_DIA,
+  RESENA_INTERVALO_DIAS,
+  destinoPorIdioma,
+  emailValido,
+  normalizaEmail,
+  resenaUrls,
+  servicioDeHora,
+} from "@/lib/resenas";
+
+// Correo de opinión después de la visita. Vercel lo llama una vez al día a las 17:00 UTC
+// (18:00 en Barcelona en invierno, 19:00 en verano). En cada pasada van:
+//   · las reservas de hoy que empezaron antes de las 15:00 (desayunos y comidas: el mismo día);
+//   · las de ayer que aún no lo tienen (cenas, la franja de las 00:xx y lo que no saliera ayer).
+// Solo reservas que vinieron o siguen confirmadas (nunca no-show, canceladas ni rechazadas),
+// nunca a quien se dio de baja y como mucho una vez cada seis meses por email.
+// Mientras RESENAS_EMAIL_ACTIVO no valga "1" no envía nada: solo cuenta a quién iría (sale en los logs).
+
+export const dynamic = "force-dynamic";
+export const maxDuration = 60;
+
+/** Resend admite pocas peticiones por segundo: un envío cada 600 ms y, como mucho, estos por pasada. */
+const PAUSA_MS = 600;
+const MAX_POR_PASADA = 60;
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+interface Fila {
+  id: string;
+  nombre: string;
+  email: string | null;
+  fecha: string;
+  hora: string;
+  personas: number;
+  idioma: string | null;
+  created_at: string;
+}
+
+export async function GET(request: Request) {
+  // Este cron escribe a clientes: sin CRON_SECRET no se ejecuta nunca (el de recordatorios sí, por compatibilidad)
+  const secret = process.env.CRON_SECRET;
+  if (!secret || request.headers.get("authorization") !== `Bearer ${secret}`) {
+    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  }
+
+  const activo = process.env.RESENAS_EMAIL_ACTIVO === "1";
+  const hoy = todayBarcelona();
+  const ayer = addDaysToDate(hoy, -1);
+  const supabase = createServiceClient();
+
+  const { data, error } = await supabase
+    .from("reservas")
+    .select("id, nombre, email, fecha, hora, personas, idioma, created_at")
+    .in("fecha", [ayer, hoy])
+    .in("estado", ["confirmada", "llegado"])
+    .order("fecha")
+    .order("hora");
+
+  if (error) {
+    console.error("[RESENAS] Error leyendo reservas:", error);
+    return NextResponse.json({ error: error.message }, { status: 500 });
+  }
+
+  const filas = (data ?? []) as Fila[];
+  // Hoy: solo lo que empezó antes del corte (la franja de las 00:xx es la noche de hoy: va mañana)
+  const yaTerminada = (r: Fila) => {
+    if (r.fecha === ayer) return true;
+    const hhmm = r.hora.slice(0, 5);
+    return hhmm >= "06:00" && hhmm < CORTE_MISMO_DIA;
+  };
+  const conEmail = (r: Fila) => !!r.email && emailValido(r.email);
+  const candidatas = filas.filter((r) => yaTerminada(r) && conEmail(r));
+
+  // Una por email en cada pasada (quien reservó dos veces recibe uno, por la última reserva)
+  const porEmail = new Map<string, Fila>();
+  for (const r of candidatas) porEmail.set(normalizaEmail(r.email!), r);
+  const unicas = Array.from(porEmail.entries());
+  const emails = unicas.map(([e]) => e);
+  const ids = unicas.map(([, r]) => r.id);
+
+  const desde = new Date(Date.now() - RESENA_INTERVALO_DIAS * 24 * 60 * 60 * 1000).toISOString();
+  const [yaEnviadas, recientes, bajas] = await Promise.all([
+    ids.length
+      ? supabase.from("resena_envios").select("reserva_id").in("reserva_id", ids)
+      : Promise.resolve({ data: [], error: null }),
+    emails.length
+      ? supabase.from("resena_envios").select("email").in("email", emails).gte("enviado_at", desde)
+      : Promise.resolve({ data: [], error: null }),
+    emails.length
+      ? supabase.from("email_bajas").select("email").in("email", emails)
+      : Promise.resolve({ data: [], error: null }),
+  ]);
+
+  const errLectura = yaEnviadas.error ?? recientes.error ?? bajas.error;
+  if (errLectura) {
+    // Sin las tablas de 014_resenas.sql no se puede saber a quién ya se le escribió: no se envía nada
+    console.error("[RESENAS] Error leyendo envíos o bajas:", errLectura);
+    return NextResponse.json({ error: errLectura.message }, { status: 500 });
+  }
+
+  const setReserva = new Set((yaEnviadas.data ?? []).map((x: { reserva_id: string }) => x.reserva_id));
+  const setReciente = new Set((recientes.data ?? []).map((x: { email: string }) => x.email));
+  const setBaja = new Set((bajas.data ?? []).map((x: { email: string }) => x.email));
+
+  const saltadas = {
+    hoyMasTarde: filas.filter((r) => !yaTerminada(r)).length,
+    sinEmail: filas.filter((r) => yaTerminada(r) && !conEmail(r)).length,
+    mismaPersona: candidatas.length - unicas.length,
+    yaEnviada: 0, baja: 0, menosDeSeisMeses: 0, tope: 0,
+  };
+  const cola: { email: string; r: Fila }[] = [];
+  for (const [email, r] of unicas) {
+    if (setReserva.has(r.id)) saltadas.yaEnviada++;
+    else if (setBaja.has(email)) saltadas.baja++;
+    else if (setReciente.has(email)) saltadas.menosDeSeisMeses++;
+    else if (cola.length >= MAX_POR_PASADA) saltadas.tope++;
+    else cola.push({ email, r });
+  }
+
+  if (!activo) {
+    const resumen = {
+      activo: false,
+      hoy,
+      enviaria: cola.length,
+      porServicio: cola.reduce<Record<string, number>>((acc, { r }) => {
+        const s = servicioDeHora(r.hora);
+        acc[s] = (acc[s] ?? 0) + 1;
+        return acc;
+      }, {}),
+      saltadas,
+    };
+    console.log("[RESENAS] Simulación (RESENAS_EMAIL_ACTIVO no está a 1):", JSON.stringify(resumen));
+    return NextResponse.json(resumen);
+  }
+
+  let sent = 0;
+  let failed = 0;
+  for (const { email, r } of cola) {
+    const idioma = r.idioma === "ca" || r.idioma === "en" ? r.idioma : "es";
+    const token = randomBytes(18).toString("base64url");
+    // Primero se apunta el envío (reserva_id es único: si el cron se solapa, el segundo no escribe)
+    const { error: insErr } = await supabase.from("resena_envios").insert({
+      reserva_id: r.id,
+      email,
+      idioma,
+      servicio: servicioDeHora(r.hora),
+      destino: destinoPorIdioma(idioma),
+      token,
+    });
+    if (insErr) {
+      if (insErr.code !== "23505") {
+        failed++;
+        console.error("[RESENAS] No se pudo apuntar el envío", r.id, insErr);
+      }
+      continue;
+    }
+    try {
+      await sendReviewRequestEmail({
+        nombre: r.nombre,
+        email: r.email!.trim(),
+        idioma,
+        fecha: r.fecha,
+        hora: r.hora,
+        personas: r.personas,
+        hoy,
+        ...resenaUrls(token, idioma),
+      });
+      sent++;
+    } catch (err) {
+      failed++;
+      console.error("[RESENAS] Falló el envío", r.id, err);
+      // Se borra el apunte para que no cuente como enviado ni bloquee los seis meses
+      await supabase.from("resena_envios").delete().eq("reserva_id", r.id);
+    }
+    await sleep(PAUSA_MS);
+  }
+
+  const resumen = { activo: true, hoy, sent, failed, saltadas };
+  console.log("[RESENAS] Pasada:", JSON.stringify(resumen));
+  return NextResponse.json(resumen, { status: failed > 0 ? 500 : 200 });
+}

@@ -6,6 +6,7 @@ import { formatTime, todayBarcelona, addDaysToDate } from "@/lib/utils";
 import { computeStats } from "@/lib/registro-stats";
 import { RegistroStats } from "@/components/admin/RegistroStats";
 import { AutoRefresh } from "@/components/admin/AutoRefresh";
+import { OpinionesPanel } from "@/components/admin/OpinionesPanel";
 import Link from "next/link";
 import { Download, RefreshCw } from "lucide-react";
 
@@ -119,6 +120,8 @@ export default async function RegistroPage({
       </div>
 
       <RegistroStats stats={stats} />
+
+      <OpinionesPanel />
 
       {reservas.length === 0 ? (
         <p className="text-sm text-gray-400 mt-8 text-center">

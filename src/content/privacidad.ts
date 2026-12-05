@@ -16,7 +16,7 @@ export type Privacidad = { title: string; updated: string; blocks: Bloque[] };
 export const PRIVACIDAD: Record<"ca" | "es" | "en", Privacidad> = {
   ca: {
     title: "Política de privacitat",
-    updated: "Darrera actualització: 26 de novembre de 2026",
+    updated: "Darrera actualització: 5 de desembre de 2026",
     blocks: [
       {
         h: "Qui tracta les teves dades",
@@ -36,6 +36,7 @@ export const PRIVACIDAD: Record<"ca" | "es" | "en", Privacidad> = {
         ul: [
           "Gestionar la teva reserva: confirmar-la, avisar-te de canvis, recordar-te-la el dia abans i permetre’t modificar-la o cancel·lar-la. Base legal: aplicar les mesures que ens demanes abans de la teva visita (art. 6.1.b RGPD).",
           "Atendre’t al local i en properes reserves, amb l’historial de les teves visites. Base legal: el nostre interès legítim a atendre bé els clients (art. 6.1.f RGPD); t’hi pots oposar quan vulguis.",
+          "Escriure’t un correu després de la teva visita per preguntar-te com va anar i convidar-te a deixar la teva opinió, com a molt un cop cada sis mesos. Comptem si es prem el botó del correu, no si l’obres. Base legal: el nostre interès legítim a saber com t’hem atès (art. 6.1.f RGPD); te’n pots donar de baixa amb un clic des del mateix correu.",
           "§Mesurar si els nostres anuncis de Google porten reserves (mira «Galetes»).",
         ],
         pd: ["No fem servir les teves dades per enviar-te publicitat ni les venem."],
@@ -90,7 +91,7 @@ export const PRIVACIDAD: Record<"ca" | "es" | "en", Privacidad> = {
   },
   es: {
     title: "Política de privacidad",
-    updated: "Última actualización: 26 de noviembre de 2026",
+    updated: "Última actualización: 5 de diciembre de 2026",
     blocks: [
       {
         h: "Quién trata tus datos",
@@ -110,6 +111,7 @@ export const PRIVACIDAD: Record<"ca" | "es" | "en", Privacidad> = {
         ul: [
           "Gestionar tu reserva: confirmarla, avisarte de cambios, recordártela el día antes y permitirte modificarla o cancelarla. Base legal: aplicar las medidas que nos pides antes de tu visita (art. 6.1.b RGPD).",
           "Atenderte en el local y en próximas reservas, con el historial de tus visitas. Base legal: nuestro interés legítimo en atender bien a los clientes (art. 6.1.f RGPD); puedes oponerte cuando quieras.",
+          "Escribirte un correo después de tu visita para preguntarte qué tal fue e invitarte a dejar tu opinión, como mucho una vez cada seis meses. Contamos si se pulsa el botón del correo, no si lo abres. Base legal: nuestro interés legítimo en saber cómo te hemos atendido (art. 6.1.f RGPD); puedes darte de baja con un clic desde el propio correo.",
           "§Medir si nuestros anuncios de Google traen reservas (mira «Cookies»).",
         ],
         pd: ["No usamos tus datos para enviarte publicidad ni los vendemos."],
@@ -164,7 +166,7 @@ export const PRIVACIDAD: Record<"ca" | "es" | "en", Privacidad> = {
   },
   en: {
     title: "Privacy policy",
-    updated: "Last updated: 26 November 2026",
+    updated: "Last updated: 5 December 2026",
     blocks: [
       {
         h: "Who handles your data",
@@ -184,6 +186,7 @@ export const PRIVACIDAD: Record<"ca" | "es" | "en", Privacidad> = {
         ul: [
           "To manage your booking: confirm it, let you know about changes, remind you the day before and let you change or cancel it. Legal basis: steps you ask us to take before your visit (Art. 6(1)(b) GDPR).",
           "To look after you at the bar and in future bookings, using the history of your visits. Legal basis: our legitimate interest in serving our guests well (Art. 6(1)(f) GDPR); you can object at any time.",
+          "To send you one email after your visit asking how it went and inviting you to leave a review, at most once every six months. We count whether the button in the email is pressed, not whether you open it. Legal basis: our legitimate interest in knowing how we looked after you (Art. 6(1)(f) GDPR); you can unsubscribe with one click from the email itself.",
           "§To measure whether our Google ads bring in bookings (see “Cookies”).",
         ],
         pd: ["We don’t use your data to send you advertising, and we don’t sell it."],

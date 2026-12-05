@@ -66,6 +66,14 @@ const nextConfig = {
         source: "/:locale/embed",
         headers: embedHeaders,
       },
+      // Letra de los correos (Apple Mail la pide desde el correo, que no es esta web)
+      {
+        source: "/email/fonts/:file*",
+        headers: [
+          { key: "Access-Control-Allow-Origin", value: "*" },
+          { key: "Cache-Control", value: "public, max-age=31536000, immutable" },
+        ],
+      },
     ];
   },
 };
