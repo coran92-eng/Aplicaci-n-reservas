@@ -31,9 +31,10 @@ export function servicioDeHora(hora: string): Servicio {
 export const GRUPO_MIN = 8;
 
 /**
- * El cron pasa una vez al día, sobre las 18:00 en invierno (19:00 en verano: Vercel va en UTC).
- * Las reservas de hoy que empiezan antes de esta hora reciben el correo esa misma tarde;
- * las de después (comidas tardías, cenas, la franja de las 00:xx), al día siguiente.
+ * El cron pasa dos veces al día (src/lib/resenas-cron.ts): al mediodía, con las cenas de ayer,
+ * y a las 18:00 (19:00 en verano: Vercel va en UTC). Las reservas de hoy que empiezan antes de esta hora
+ * reciben el correo esa misma tarde; las de después (comidas tardías, cenas, la franja de las 00:xx),
+ * al día siguiente al mediodía.
  */
 export const CORTE_MISMO_DIA = "15:00";
 
