@@ -1,6 +1,7 @@
 import { Resend } from "resend";
 import { APP_URL } from "./app-url";
 import { ADDRESS, PHONE_DISPLAY, RESTAURANT_PHONE, SITE, telHref, waLink } from "./site";
+import { GRUPO_MIN, grupoUrl, servicioDeHora, type Servicio } from "./resenas";
 
 function getResend(): Resend {
   const key = process.env.RESEND_API_KEY;
@@ -30,6 +31,8 @@ const REPLY_TO        = process.env.RESEND_REPLY_TO ?? SITE.email;
 const ADDRESS_LINE    = `${ADDRESS.street} · ${ADDRESS.city}`;
 const ADDRESS_PLAIN   = `${ADDRESS.street}, ${ADDRESS.city}`;
 const LOGO_URL        = process.env.RESTAURANT_LOGO_URL || `${APP_URL}/email/logo-cdm.png`;
+// Imágenes de los emails (public/email). Se puede apuntar a otra carpeta para las vistas previas.
+const EMAIL_ASSETS    = process.env.EMAIL_ASSETS_URL || `${APP_URL}/email`;
 
 interface ReservaEmailData {
   /** id de la reserva: identifica el evento del calendario aunque cambie el enlace */
@@ -197,20 +200,21 @@ const C = {
   band: "#1E3A2B", bandFg: "#F3ECDF", bandSoft: "#D6CBB5", bandAcc: "#C8955A",
   pend: "#C8955A", err: "#B5442F",
 } as const;
-// La letra de la web no se puede cargar en Gmail: Arial es la más parecida que tienen todos
-const FONT = "'Atkinson Hyperlegible Next','Atkinson Hyperlegible',Arial,Helvetica,sans-serif";
+// La letra de la web: Apple Mail la carga (@font-face de los correos con «enhanced»); Gmail no, y ahí queda Arial,
+// la más parecida que tienen todos. 'CdM Atkinson' solo existe donde se declara: en los demás correos se salta.
+const FONT = "'CdM Atkinson','Atkinson Hyperlegible Next','Atkinson Hyperlegible',Arial,Helvetica,sans-serif";
 const f = (css: string) => `font-family:${FONT};${css}`;
 
 function eyebrow(text: string, color: string = C.acc): string {
-  return `<p style="${f(`margin:0 0 10px;font-size:13px;font-weight:700;letter-spacing:2.5px;text-transform:uppercase;color:${color}`)}">${text}</p>`;
+  return `<p class="cdm-acc" style="${f(`margin:0 0 10px;font-size:13px;font-weight:700;letter-spacing:2.5px;text-transform:uppercase;color:${color}`)}">${text}</p>`;
 }
 
 function heading(text: string): string {
-  return `<h1 style="${f(`margin:0 0 14px;font-size:30px;font-weight:800;line-height:1.15;color:${C.fg}`)}">${text}</h1>`;
+  return `<h1 class="cdm-fg" style="${f(`margin:0 0 14px;font-size:30px;font-weight:800;line-height:1.15;color:${C.fg}`)}">${text}</h1>`;
 }
 
 function lead(text: string): string {
-  return `<p style="${f(`margin:0 0 26px;font-size:17px;line-height:1.55;color:${C.soft}`)}">${text}</p>`;
+  return `<p class="cdm-soft" style="${f(`margin:0 0 26px;font-size:17px;line-height:1.55;color:${C.soft}`)}">${text}</p>`;
 }
 
 function detalleCard(rows: [string, string][], marginBottom = "28px"): string {
@@ -270,9 +274,49 @@ const FOOT: Record<Lang, { wa: string; web: string; menu: string; reply: string 
   en: { wa: "WhatsApp (messages only)",   web: "Website", menu: "Menu",    reply: "Just reply to this email if you need anything." },
 };
 
-function layout(body: string, preview: string, idioma: string): string {
+interface LayoutOpts {
+  /** Línea final antes del pie. null la quita (cuando el cuerpo ya invita a responder). */
+  reply?: string | null;
+  /** Letra pequeña bajo el contenido (motivo del envío y baja). */
+  smallPrint?: string;
+  /** Cabecera grande: logo centrado y una ilustración bajo la línea de corte. */
+  hero?: { src: string; alt: string; width: number; height: number };
+  /** Modo oscuro (Apple Mail, Outlook.com) y la letra de la web (Apple Mail). De momento, solo el correo de opinión. */
+  enhanced?: boolean;
+}
+
+// Modo oscuro: las mismas piezas sobre verde casi negro; el botón pasa a dorado (el de los dibujos de las ventanas).
+const DARK = {
+  page: "#13241B", panel: "#1A3125", fg: "#F3ECDF", soft: "#CDBFA5", acc: "#D9A86E",
+  line: "#9A6F43", rule: "#4E6455", btn: "#C8955A", btnFg: "#13241B",
+} as const;
+const DARK_RULES: [string, string][] = [
+  [".cdm-page", `background-color:${DARK.page}`],
+  [".cdm-panel", `background-color:${DARK.panel};border-color:${DARK.line}`],
+  [".cdm-fg", `color:${DARK.fg}`],
+  [".cdm-soft", `color:${DARK.soft}`],
+  [".cdm-acc", `color:${DARK.acc}`],
+  [".cdm-link", `color:${DARK.acc}`],
+  [".cdm-btn", `background-color:${DARK.btn};border-color:${DARK.btn}`],
+  [".cdm-btn-t", `color:${DARK.btnFg}`],
+  [".cdm-rule", `border-color:${DARK.rule}`],
+  [".cdm-firma-l", "display:none"],
+  [".cdm-firma-d", "display:block;max-height:none;overflow:visible"],
+];
+const important = (decls: string) => decls.split(";").map((d) => `${d} !important`).join(";");
+const DARK_CSS =
+  `:root{color-scheme:light dark;supported-color-schemes:light dark}` +
+  `@media (prefers-color-scheme:dark){${DARK_RULES.map(([sel, d]) => `${sel}{${important(d)}}`).join("")}}` +
+  // Outlook.com y las apps de Outlook marcan su modo oscuro con estos atributos
+  DARK_RULES.map(([sel, d]) => `[data-ogsc] ${sel},[data-ogsb] ${sel}{${important(d)}}`).join("");
+const FONT_FACES = [400, 700, 800]
+  .map((w) => `@font-face{font-family:'CdM Atkinson';font-style:normal;font-weight:${w};font-display:swap;src:url(${EMAIL_ASSETS}/fonts/cdm-${w}.woff2) format('woff2')}`)
+  .join("");
+
+function layout(body: string, preview: string, idioma: string, opts: LayoutOpts = {}): string {
   const L = lang(idioma);
   const ft = FOOT[L];
+  const replyLine = opts.reply === undefined ? ft.reply : opts.reply;
   const footLink = `color:${C.bandFg};text-decoration:underline`;
   return `<!DOCTYPE html>
 <html lang="${L}">
@@ -280,43 +324,56 @@ function layout(body: string, preview: string, idioma: string): string {
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <meta http-equiv="X-UA-Compatible" content="IE=edge">
-  <meta name="color-scheme" content="light">
-  <meta name="supported-color-schemes" content="light">
+  <meta name="color-scheme" content="${opts.enhanced ? "light dark" : "light"}">
+  <meta name="supported-color-schemes" content="${opts.enhanced ? "light dark" : "light"}">
   <title>${RESTAURANT_NAME}</title>
+  <!--[if mso]><style>body,table,td,p,a,h1,span,div{font-family:Arial,Helvetica,sans-serif !important}</style><![endif]-->${opts.enhanced ? `
+  <style>${DARK_CSS}</style>
+  <!--[if !mso]><!--><style>${FONT_FACES}</style><!--<![endif]-->` : ""}
 </head>
-<body style="margin:0;padding:0;background-color:${C.page}">
+<body class="cdm-page" style="margin:0;padding:0;background-color:${C.page}">
 
   <!--preview-->
   <div style="display:none;max-height:0;overflow:hidden;mso-hide:all">${preview}&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;&nbsp;&zwnj;</div>
 
-  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${C.page}" style="background-color:${C.page}">
-    <tr><td align="center" style="padding:0">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${C.page}" class="cdm-page" style="background-color:${C.page}">
+    <tr><td align="center" class="cdm-page" style="padding:0">
 
       <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="max-width:600px">
 
         <!--cabecera: la franja verde de la web con el logo y la línea de corte-->
         <tr>
-          <td bgcolor="${C.band}" style="background-color:${C.band};padding:16px 24px 12px">
-            <a href="${SITE.web}${L}/" style="text-decoration:none"><img src="${LOGO_URL}" width="84" height="60" alt="${RESTAURANT_NAME}" style="display:block;border:0;outline:none;${f(`font-size:20px;font-weight:800;color:${C.bandAcc}`)}"></a>
+          <td bgcolor="${C.band}"${opts.hero ? ` align="center"` : ""} style="background-color:${C.band};padding:${opts.hero ? "26px 24px 16px" : "16px 24px 12px"}">
+            <a href="${SITE.web}${L}/" style="text-decoration:none"><img src="${LOGO_URL}" width="${opts.hero ? 112 : 84}" height="${opts.hero ? 80 : 60}" alt="${RESTAURANT_NAME}" style="display:block;border:0;outline:none;${f(`font-size:20px;font-weight:800;color:${C.bandAcc}`)}"></a>
           </td>
         </tr>
         <tr>
-          <td bgcolor="${C.band}" style="background-color:${C.band};padding:0 24px 18px">
+          <td bgcolor="${C.band}" style="background-color:${C.band};padding:0 24px ${opts.hero ? "6px" : "18px"}">
             <div style="border-top:1px dashed ${C.bandAcc};height:0;line-height:0;font-size:0">&nbsp;</div>
           </td>
         </tr>
+        ${opts.hero ? `<tr>
+          <td bgcolor="${C.band}" style="background-color:${C.band};padding:0 0 10px">
+            <img src="${opts.hero.src}" width="${opts.hero.width}" height="${opts.hero.height}" alt="${opts.hero.alt}" style="display:block;width:100%;max-width:${opts.hero.width}px;height:auto;border:0;outline:none">
+          </td>
+        </tr>` : ""}
 
         <!--contenido-->
         <tr>
-          <td style="padding:32px 24px 8px;background-color:${C.page}">
+          <td class="cdm-page" style="padding:32px 24px 8px;background-color:${C.page}">
             ${body}
           </td>
         </tr>
-        <tr>
-          <td style="padding:6px 24px 28px;background-color:${C.page}">
-            <p style="${f(`margin:0;font-size:14px;line-height:1.5;color:${C.soft}`)}">${ft.reply}</p>
+        ${replyLine ? `<tr>
+          <td class="cdm-page" style="padding:6px 24px ${opts.smallPrint ? "14px" : "28px"};background-color:${C.page}">
+            <p class="cdm-soft" style="${f(`margin:0;font-size:14px;line-height:1.5;color:${C.soft}`)}">${replyLine}</p>
           </td>
-        </tr>
+        </tr>` : ""}
+        ${opts.smallPrint ? `<tr>
+          <td class="cdm-page" style="padding:${replyLine ? "0" : "6px"} 24px 28px;background-color:${C.page}">
+            <p class="cdm-soft" style="${f(`margin:0;font-size:12px;line-height:1.6;color:${C.soft}`)}">${opts.smallPrint}</p>
+          </td>
+        </tr>` : ""}
 
         <!--pie-->
         <tr>
@@ -822,6 +879,273 @@ export async function sendReminderWithReconfirmacion(data: ReminderReconfirmData
   });
 }
 
+// ── Email 8: Opinión, después de la visita ─────────────────────
+// Va a todas las reservas que vinieron (nunca solo a las contentas: Google lo prohíbe).
+// Castellano y catalán → Google; inglés → Tripadvisor (los turistas; allí solo hay 7 opiniones).
+// Cuándo se envía y a quién: src/app/api/cron/resenas. Reglas compartidas: src/lib/resenas.ts.
+
+export interface ReviewRequestData {
+  nombre: string;
+  email: string;
+  idioma: string;
+  /** Día y hora de la reserva (AAAA-MM-DD y HH:MM[:SS]) y personas: el asunto y la «etiqueta» de la mesa */
+  fecha: string;
+  hora: string;
+  personas: number;
+  /** Hoy en Barcelona (AAAA-MM-DD). Si la visita fue hoy, el asunto dice «de hoy» en vez del día */
+  hoy: string;
+  /** Enlaces personales del envío (resenaUrls) */
+  ctaUrl: string;
+  bajaUrl: string;
+  bajaPostUrl: string;
+}
+
+/** Contexto de los textos: nombre (ya escapado o sin escapar, según dónde se use), servicio, día y grupo */
+interface ReviewCtx { n: string; s: Servicio; dia: string; hoy: boolean; grupo: boolean }
+
+const SERV_ES: Record<Servicio, string> = { desayuno: "el desayuno", comida: "la comida", tarde: "la tarde", cena: "la cena", noche: "la noche" };
+const SERV_CA: Record<Servicio, string> = { desayuno: "l’esmorzar", comida: "el dinar", tarde: "la tarda", cena: "el sopar", noche: "la nit" };
+const SERV_EN: Record<Servicio, { other: (d: string) => string; today: string; head: string }> = {
+  desayuno: { other: (d) => `how was breakfast on ${d}?`, today: "how was breakfast today?", head: "How was breakfast" },
+  comida:   { other: (d) => `how was lunch on ${d}?`,     today: "how was lunch today?",     head: "How was lunch" },
+  tarde:    { other: (d) => `how was ${d} afternoon?`,    today: "how was your afternoon?",  head: "How was your afternoon" },
+  cena:     { other: (d) => `how was dinner on ${d}?`,    today: "how was dinner tonight?",  head: "How was dinner" },
+  noche:    { other: (d) => `how was ${d} night?`,        today: "how was your night?",      head: "How was your night" },
+};
+
+/** «Marta, ¿qué tal…?» o, sin nombre, «¿Qué tal…?» */
+const conNombre = (n: string, frase: string) => (n ? `${n}, ${frase}` : frase.replace(/\p{L}/u, (ch) => ch.toUpperCase()));
+
+const REVIEW: Record<Lang, {
+  subject: (c: ReviewCtx) => string;
+  heading: (c: ReviewCtx) => string;
+  preview: string; eyebrow: string; ticket: string;
+  people: (n: number) => string;
+  lead: (c: ReviewCtx) => string;
+  cta: string; quick: string;
+  groupAsk: string; groupLink: string; groupMsg: (url: string) => string;
+  direct: (c: ReviewCtx) => string;
+  bye: string; sign: string; why: string; unsub: string; privacy: string; heroAlt: string;
+}> = {
+  es: {
+    subject: (c) => conNombre(c.n, `¿qué tal ${SERV_ES[c.s]} ${c.hoy ? "de hoy" : `del ${c.dia}`}?`),
+    heading: (c) => `¿Qué tal ${SERV_ES[c.s]}${c.n ? `, ${c.n}` : ""}?`,
+    preview: "Gracias por venir. Si tienes un minuto, cuéntalo en Google.",
+    eyebrow: "Gracias por venir",
+    ticket: "Tu mesa",
+    people: (n) => `${n} ${n === 1 ? "persona" : "personas"}`,
+    lead: (c) => `${c.grupo ? "Gracias por elegirnos para el grupo. " : ""}Nos ayudaría mucho que dejaras tu opinión en Google: es lo primero que ${c.grupo ? "mira" : "miran los vecinos y"} quien nos busca por primera vez.`,
+    cta: "Dejar mi opinión en Google",
+    quick: "Te lleva menos de un minuto.",
+    groupAsk: "¿Alguien más del grupo quiere opinar?",
+    groupLink: "Pasar el enlace por WhatsApp",
+    groupMsg: (url) => `¿Os gustó ${RESTAURANT_NAME}? Si os apetece, aquí podéis dejar vuestra opinión en Google: ${url}`,
+    direct: (c) => `¿Algo no ${c.hoy ? "ha estado" : "estuvo"} a la altura? Responde a este correo: lo leemos todo y nos ayuda a mejorar.`,
+    bye: "¡Hasta pronto!",
+    sign: `Coran y el equipo de ${RESTAURANT_NAME}`,
+    why: "Te escribimos porque reservaste con nosotros; como mucho, una vez cada seis meses.",
+    unsub: "Si no quieres recibir más correos como este, date de baja aquí",
+    privacy: "Política de privacidad",
+    heroAlt: "Vermut, truita y copa de vino: los dibujos de nuestras ventanas",
+  },
+  ca: {
+    subject: (c) => conNombre(c.n, `${c.hoy ? "com ha anat" : "com va anar"} ${SERV_CA[c.s]} ${c.hoy ? "d’avui" : `de ${c.dia}`}?`),
+    heading: (c) => `${c.hoy ? "Com ha anat" : "Com va anar"} ${SERV_CA[c.s]}${c.n ? `, ${c.n}` : ""}?`,
+    preview: "Gràcies per venir. Si tens un minut, explica-ho a Google.",
+    eyebrow: "Gràcies per venir",
+    ticket: "La teva taula",
+    people: (n) => `${n} ${n === 1 ? "persona" : "persones"}`,
+    lead: (c) => `${c.grupo ? "Gràcies per triar-nos per al grup. " : ""}Ens ajudaria molt que deixessis la teva opinió a Google: és el primer que ${c.grupo ? "mira" : "miren els veïns i"} qui ens busca per primera vegada.`,
+    cta: "Deixar la meva opinió a Google",
+    quick: "És menys d’un minut.",
+    groupAsk: "Algú més del grup vol opinar?",
+    groupLink: "Passar l’enllaç per WhatsApp",
+    groupMsg: (url) => `Us va agradar ${RESTAURANT_NAME}? Si us ve de gust, aquí podeu deixar la vostra opinió a Google: ${url}`,
+    direct: (c) => `Alguna cosa no ${c.hoy ? "ha estat" : "va estar"} a l’altura? Respon aquest correu: ho llegim tot i ens ajuda a millorar.`,
+    bye: "Fins aviat!",
+    sign: `En Coran i l’equip de ${RESTAURANT_NAME}`,
+    why: "T’escrivim perquè vas reservar amb nosaltres; com a molt, un cop cada sis mesos.",
+    unsub: "Si no vols rebre més correus com aquest, dona’t de baixa aquí",
+    privacy: "Política de privacitat",
+    heroAlt: "Vermut, truita i copa de vi: els dibuixos de les nostres finestres",
+  },
+  en: {
+    subject: (c) => conNombre(c.n, c.hoy ? SERV_EN[c.s].today : SERV_EN[c.s].other(c.dia)),
+    heading: (c) => `${SERV_EN[c.s].head}${c.n ? `, ${c.n}` : ""}?`,
+    preview: "Thanks for coming. If you have a minute, tell us on Tripadvisor.",
+    eyebrow: "Thanks for coming",
+    ticket: "Your table",
+    people: (n) => `${n} ${n === 1 ? "guest" : "guests"}`,
+    lead: (c) => `${c.grupo ? "Thank you for choosing us for your group. " : ""}A quick review on Tripadvisor would help us a lot: it’s where travellers look before choosing where to eat in Barcelona.`,
+    cta: "Review us on Tripadvisor",
+    quick: "It takes less than a minute.",
+    groupAsk: "Anyone else in the group want to leave a review?",
+    groupLink: "Share the link on WhatsApp",
+    groupMsg: (url) => `Enjoyed ${RESTAURANT_NAME}? If you have a minute, you can leave a review on Tripadvisor here: ${url}`,
+    direct: () => "Anything we could have done better? Just reply to this email: we read every message.",
+    bye: "See you soon!",
+    sign: `Coran and the ${RESTAURANT_NAME} team`,
+    why: "We’re writing because you booked with us, and we do it at most once every six months.",
+    unsub: "If you’d rather not get emails like this, unsubscribe here",
+    privacy: "Privacy policy",
+    heroAlt: "Vermouth, tortilla and a glass of wine: the drawings on our windows",
+  },
+};
+
+/** El nombre de pila tal cual lo escribiría una persona: «MARTA» o «marta» → «Marta». Vacío si no parece un nombre. */
+function nombrePila(nombre: string): string {
+  const first = nombre.trim().split(/\s+/)[0] ?? "";
+  if (!first || first.length > 20 || !/\p{L}/u.test(first)) return "";
+  if (first !== first.toUpperCase() && first !== first.toLowerCase()) return first;
+  return first
+    .toLocaleLowerCase("es")
+    .split("-")
+    .map((p) => p.charAt(0).toLocaleUpperCase("es") + p.slice(1))
+    .join("-");
+}
+
+/** «sábado» / «dissabte» / «Saturday»: el día de la semana de la visita, para el asunto */
+function weekdayName(fecha: string, idioma: string): string {
+  const [y, m, d] = fecha.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(LOCALE[lang(idioma)], { weekday: "long", timeZone: "UTC" });
+}
+
+/** «Sábado, 5 de diciembre»: el día de la visita, sin año */
+function visitDay(fecha: string, idioma: string): string {
+  const [y, m, d] = fecha.split("-").map(Number);
+  return cap(new Date(Date.UTC(y, m - 1, d)).toLocaleDateString(LOCALE[lang(idioma)], {
+    weekday: "long", day: "numeric", month: "long", timeZone: "UTC",
+  }));
+}
+
+function reviewCtx(data: ReviewRequestData, escape: boolean): ReviewCtx {
+  const n = nombrePila(data.nombre);
+  return {
+    n: escape ? escapeHtml(n) : n,
+    s: servicioDeHora(data.hora),
+    dia: weekdayName(data.fecha, data.idioma),
+    hoy: data.fecha === data.hoy,
+    grupo: data.personas >= GRUPO_MIN,
+  };
+}
+
+export function reviewSubject(data: ReviewRequestData): string {
+  return REVIEW[lang(data.idioma)].subject(reviewCtx(data, false));
+}
+
+/** La «etiqueta» de la mesa: el recuadro de costura de los emails de reserva, en dos líneas */
+function visitTicket(label: string, day: string, detail: string): string {
+  return `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${C.panel}" class="cdm-panel" style="margin:0 0 24px;background-color:${C.panel};border:1px dashed ${C.line}">
+      <tr><td style="padding:14px 18px 15px">
+        <p class="cdm-acc" style="${f(`margin:0 0 5px;font-size:12px;font-weight:700;letter-spacing:1.8px;text-transform:uppercase;color:${C.acc}`)}">${label}</p>
+        <p class="cdm-fg" style="${f(`margin:0;font-size:18px;font-weight:800;line-height:1.3;color:${C.fg}`)}">${day}</p>
+        <p class="cdm-soft" style="${f(`margin:3px 0 0;font-size:15px;font-weight:700;line-height:1.4;color:${C.soft}`)}">${detail}</p>
+      </td></tr>
+    </table>`;
+}
+
+/** Botón ancho (todo el ancho en el móvil), con flecha */
+function wideButton(href: string, label: string): string {
+  return `
+    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 12px">
+      <tr><td align="center" bgcolor="${C.band}" class="cdm-btn" style="background-color:${C.band};border:2px solid ${C.band}">
+        <a href="${href}" class="cdm-btn-t" style="${f(`display:block;padding:18px 12px;font-size:14px;font-weight:700;letter-spacing:1.2px;text-transform:uppercase;color:${C.bandFg};text-decoration:none;text-align:center`)}">${label}&nbsp;&nbsp;&rarr;</a>
+      </td></tr>
+    </table>`;
+}
+
+/**
+ * Firma de Coran a mano (public/email/firma.png, tinta verde, y firma-oscuro.png, tinta crema para el modo oscuro).
+ * Se enciende cuando estén los dos dibujos en public/email (FIRMA_LISTA) o, en las vistas previas, con EMAIL_FIRMA_PREVIEW=1.
+ */
+const FIRMA_LISTA = false;
+const FIRMA = FIRMA_LISTA || process.env.EMAIL_FIRMA_PREVIEW === "1"
+  ? { light: `${EMAIL_ASSETS}/firma.png`, dark: `${EMAIL_ASSETS}/firma-oscuro.png`, width: 150, height: 56 }
+  : null;
+
+function firmaHtml(alt: string): string {
+  if (!FIRMA) return "";
+  const img = (src: string) =>
+    `<img src="${src}" width="${FIRMA.width}" height="${FIRMA.height}" alt="${alt}" style="display:block;border:0;outline:none;width:${FIRMA.width}px;height:auto">`;
+  return `
+    <div class="cdm-firma-l" style="margin:8px 0 4px">${img(FIRMA.light)}</div>
+    <!--[if !mso]><!--><div class="cdm-firma-d" style="display:none;max-height:0;overflow:hidden;margin:8px 0 4px">${img(FIRMA.dark)}</div><!--<![endif]-->`;
+}
+
+function reviewRequestHtml(data: ReviewRequestData): string {
+  const L = lang(data.idioma);
+  const tx = REVIEW[L];
+  const c = reviewCtx(data, true);
+  const hora = data.hora.slice(0, 5);
+  const p = (css: string, cls: string, text: string) => `<p class="${cls}" style="${f(css)}">${text}</p>`;
+  const grupo = c.grupo
+    ? `
+    ${p(`margin:0 0 6px;font-size:15px;line-height:1.5;color:${C.soft};text-align:center`, "cdm-soft", tx.groupAsk)}
+    ${p(`margin:0 0 30px;font-size:15px;line-height:1.5;text-align:center`, "", `<a href="https://wa.me/?text=${encodeURIComponent(tx.groupMsg(grupoUrl(L)))}" class="cdm-link" style="color:${C.acc};font-weight:700;text-decoration:underline">${tx.groupLink}</a>`)}`
+    : "";
+  const body = `
+    ${eyebrow(tx.eyebrow)}
+    ${heading(tx.heading(c))}
+    ${visitTicket(tx.ticket, visitDay(data.fecha, L), `${hora} · ${tx.people(data.personas)}`)}
+    ${lead(tx.lead(c))}
+    ${wideButton(data.ctaUrl, tx.cta)}
+    ${p(`margin:0 0 ${c.grupo ? "22px" : "30px"};font-size:13px;line-height:1.5;color:${C.soft};text-align:center`, "cdm-soft", tx.quick)}
+    ${grupo}
+    <div class="cdm-rule" style="border-top:1px dashed ${C.line};height:0;line-height:0;font-size:0;margin:0 0 24px">&nbsp;</div>
+    ${p(`margin:0 0 22px;font-size:16px;line-height:1.55;color:${C.soft}`, "cdm-soft", tx.direct(c))}
+    ${p(`margin:0 0 2px;font-size:16px;line-height:1.5;color:${C.soft}`, "cdm-soft", tx.bye)}
+    ${firmaHtml("Coran")}
+    ${p(`margin:0 0 8px;font-size:16px;line-height:1.5;font-weight:700;color:${C.fg}`, "cdm-fg", tx.sign)}`;
+  const link = `color:${C.soft};text-decoration:underline`;
+  const smallPrint = `${tx.why} <a href="${data.bajaUrl}" class="cdm-soft" style="${link}">${tx.unsub}</a>. <a href="${APP_URL}/${L}/privacidad" class="cdm-soft" style="${link}">${tx.privacy}</a>.`;
+  return layout(body, tx.preview, L, {
+    reply: null,
+    smallPrint,
+    enhanced: true,
+    hero: { src: `${EMAIL_ASSETS}/ventanales-oro.png`, alt: tx.heroAlt, width: 600, height: 280 },
+  });
+}
+
+function reviewRequestText(data: ReviewRequestData): string {
+  const L = lang(data.idioma);
+  const tx = REVIEW[L];
+  const c = reviewCtx(data, false);
+  return [
+    tx.heading(c),
+    `${tx.ticket}: ${visitDay(data.fecha, L)} · ${data.hora.slice(0, 5)} · ${tx.people(data.personas)}`,
+    "",
+    tx.lead(c),
+    "",
+    `${tx.cta}: ${data.ctaUrl}`,
+    ...(c.grupo ? ["", `${tx.groupAsk} ${grupoUrl(L)}`] : []),
+    "",
+    tx.direct(c),
+    "",
+    tx.bye,
+    tx.sign,
+    "",
+    `${RESTAURANT_NAME} · ${ADDRESS_PLAIN}`,
+    "",
+    `${tx.why} ${tx.unsub}: ${data.bajaUrl}`,
+    `${tx.privacy}: ${APP_URL}/${L}/privacidad`,
+  ].join("\n");
+}
+
+export async function sendReviewRequestEmail(data: ReviewRequestData): Promise<void> {
+  await sendEmail({
+    from: FROM,
+    to: data.email,
+    subject: reviewSubject(data),
+    html: reviewRequestHtml(data),
+    text: reviewRequestText(data),
+    headers: {
+      "List-Unsubscribe": `<${data.bajaPostUrl}>`,
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+    },
+  });
+}
+
 // ── Email 6: Aviso al bar ──────────────────────────────────────
 
 interface ReservaDiaSummary {
@@ -981,5 +1305,6 @@ export async function sendAdminMagicLinkEmail(to: string, magicUrl: string): Pro
 // Solo para las pruebas: generan el HTML y el calendario sin enviar nada
 export const __emailPreview = {
   confirmationHtml, pendingHtml, cancellationHtml, rejectionHtml, reminderReconfirmHtml,
+  reviewRequestHtml, reviewRequestText, reviewSubject,
   generateICS, generateGoogleCalendarLink, reservaInstant,
 };
