@@ -15,11 +15,21 @@ const ORIGEN_QR: Record<string, string> = {
   qr: "Otros QR",
 };
 
-/** «cam-carlos» → «Carlos»: las tarjetas de cada camarero (/api/o/cam-<nombre>) */
-const camarero = (origen: string) =>
-  origen.startsWith("cam-") ? origen.slice(4).replace(/-/g, " ").replace(/\b\p{L}/gu, (c) => c.toUpperCase()) : null;
+/** Nombres con tilde: el enlace de la tarjeta va sin ella (/api/o/cam-victor) */
+const NOMBRE_CAMARERO: Record<string, string> = { victor: "Víctor" };
 
-const etiquetaOrigen = (origen: string) => ORIGEN_QR[origen] ?? (camarero(origen) ? `Tarjeta de ${camarero(origen)}` : origen);
+/** «cam-carlos» → «Carlos»: las tarjetas de cada camarero (/api/o/cam-<nombre>); «cam-1» → «1», las numeradas */
+const camarero = (origen: string) => {
+  if (!origen.startsWith("cam-")) return null;
+  const s = origen.slice(4);
+  return NOMBRE_CAMARERO[s] ?? s.replace(/-/g, " ").replace(/\b\p{L}/gu, (c) => c.toUpperCase());
+};
+
+const etiquetaOrigen = (origen: string) => {
+  const c = camarero(origen);
+  if (ORIGEN_QR[origen] || !c) return ORIGEN_QR[origen] ?? origen;
+  return /^\d+$/.test(c) ? `Tarjeta nº ${c}` : `Tarjeta de ${c}`;
+};
 
 const DIAS = 30;
 
