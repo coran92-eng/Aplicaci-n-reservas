@@ -15,6 +15,12 @@ const ORIGEN_QR: Record<string, string> = {
   qr: "Otros QR",
 };
 
+/** «cam-carlos» → «Carlos»: las tarjetas de cada camarero (/api/o/cam-<nombre>) */
+const camarero = (origen: string) =>
+  origen.startsWith("cam-") ? origen.slice(4).replace(/-/g, " ").replace(/\b\p{L}/gu, (c) => c.toUpperCase()) : null;
+
+const etiquetaOrigen = (origen: string) => ORIGEN_QR[origen] ?? (camarero(origen) ? `Tarjeta de ${camarero(origen)}` : origen);
+
 const DIAS = 30;
 
 export async function OpinionesPanel() {
@@ -23,7 +29,7 @@ export async function OpinionesPanel() {
   const [env, bajas, qr, interruptor] = await Promise.all([
     supabase.from("resena_envios").select("destino, clic_at").gte("enviado_at", desde).limit(5000),
     supabase.from("email_bajas").select("email", { count: "exact", head: true }).gte("created_at", desde),
-    supabase.from("opinion_clics").select("origen").gte("created_at", desde).limit(20000),
+    supabase.from("opinion_clics").select("origen, created_at").gte("created_at", desde).limit(20000),
     correoOpinionActivo(),
   ]);
   const { activo, fijadoEnVercel } = interruptor;
@@ -34,11 +40,19 @@ export async function OpinionesPanel() {
   const enviados = envios.length;
   const clics = envios.filter((e) => e.clic_at).length;
   const pct = enviados ? Math.round((clics / enviados) * 100) : 0;
-  const porOrigen = new Map<string, number>();
-  for (const { origen } of (qr.data ?? []) as { origen: string }[]) {
-    porOrigen.set(origen, (porOrigen.get(origen) ?? 0) + 1);
+  // Escaneos por origen: últimos 7 días y últimos 30 (los de cada camarero, aparte)
+  const hace7 = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000).toISOString();
+  const porOrigen = new Map<string, { d7: number; d30: number }>();
+  for (const { origen, created_at } of (qr.data ?? []) as { origen: string; created_at: string }[]) {
+    const v = porOrigen.get(origen) ?? { d7: 0, d30: 0 };
+    v.d30++;
+    if (created_at >= hace7) v.d7++;
+    porOrigen.set(origen, v);
   }
-  const escaneos = Array.from(porOrigen.values()).reduce((a, b) => a + b, 0);
+  const escaneos = Array.from(porOrigen.values()).reduce((a, b) => a + b.d30, 0);
+  const filas = Array.from(porOrigen.entries()).sort((a, b) => b[1].d30 - a[1].d30);
+  const filasCamareros = filas.filter(([o]) => camarero(o));
+  const filasOtros = filas.filter(([o]) => !camarero(o));
 
   return (
     <section className="mb-6 bg-white border border-gray-200 rounded-xl p-4 space-y-4">
@@ -71,21 +85,29 @@ export async function OpinionesPanel() {
           <Cifra valor={enviados} etiqueta="correos enviados" />
           <Cifra valor={clics} etiqueta={`pulsaron el botón${enviados ? ` (${pct}%)` : ""}`} />
           <Cifra valor={bajas.count ?? 0} etiqueta="bajas" />
-          <Cifra valor={escaneos} etiqueta="QR y enlace del grupo" />
+          <Cifra valor={escaneos} etiqueta="escaneos de QR y tarjetas" />
         </div>
       )}
 
       {!sinTablas && porOrigen.size > 0 && (
-        <ul className="text-xs text-gray-600 space-y-0.5">
-          {Array.from(porOrigen.entries())
-            .sort((a, b) => b[1] - a[1])
-            .map(([origen, n]) => (
-              <li key={origen} className="flex justify-between">
-                <span>{ORIGEN_QR[origen] ?? origen}</span>
-                <span className="font-medium text-gray-900">{n}</span>
-              </li>
+        <table className="w-full text-xs text-gray-600">
+          <thead>
+            <tr className="text-[11px] text-gray-400">
+              <th className="text-left font-normal pb-1">Escaneos</th>
+              <th className="text-right font-normal pb-1 w-16">7 días</th>
+              <th className="text-right font-normal pb-1 w-16">30 días</th>
+            </tr>
+          </thead>
+          <tbody>
+            {[...filasCamareros, ...filasOtros].map(([origen, n], i) => (
+              <tr key={origen} className={i === filasCamareros.length && i > 0 ? "border-t border-gray-100" : ""}>
+                <td className="py-0.5">{etiquetaOrigen(origen)}</td>
+                <td className="py-0.5 text-right font-medium text-gray-900">{n.d7}</td>
+                <td className="py-0.5 text-right text-gray-900">{n.d30}</td>
+              </tr>
             ))}
-        </ul>
+          </tbody>
+        </table>
       )}
 
       <p className="text-[11px] text-gray-400 leading-relaxed">
