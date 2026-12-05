@@ -898,6 +898,8 @@ export interface ReviewRequestData {
   ctaUrl: string;
   bajaUrl: string;
   bajaPostUrl: string;
+  /** Delante del asunto, solo en la muestra que va al bar («[Muestra para el bar] …») */
+  asuntoPrefijo?: string;
 }
 
 /** Contexto de los textos: nombre (ya escapado o sin escapar, según dónde se use), servicio, día y grupo */
@@ -1136,7 +1138,7 @@ export async function sendReviewRequestEmail(data: ReviewRequestData): Promise<v
   await sendEmail({
     from: FROM,
     to: data.email,
-    subject: reviewSubject(data),
+    subject: `${data.asuntoPrefijo ?? ""}${reviewSubject(data)}`,
     html: reviewRequestHtml(data),
     text: reviewRequestText(data),
     headers: {
