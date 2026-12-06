@@ -16,6 +16,7 @@ import { waLink } from "@/lib/site";
 import { createReserva, getAvailableSlots } from "@/actions/reservas";
 import { generateTimeSlots, todayBarcelona, addDaysToDate, nowBarcelona } from "@/lib/utils";
 import type { FranjaBloqueada, DiaCerrado } from "@/lib/supabase/types";
+import type { NivelDia } from "@/lib/nivel-dia";
 import Link from "next/link";
 
 function localeCode(locale: string) {
@@ -56,8 +57,7 @@ interface CalendarProps {
   maxDate: string;
   closedDates: Set<string>;
   locale: string;
-  dayOccupancy: Record<string, number>;
-  topePersonas: number;
+  dayLevels: Record<string, NivelDia>;
   onSelect: (date: string) => void;
   onPrev: () => void;
   onNext: () => void;
@@ -65,7 +65,7 @@ interface CalendarProps {
   nextLabel: string;
 }
 
-function Calendar({ year, month, selectedDate, today, maxDate, closedDates, locale, dayOccupancy, topePersonas, onSelect, onPrev, onNext, prevLabel, nextLabel }: CalendarProps) {
+function Calendar({ year, month, selectedDate, today, maxDate, closedDates, locale, dayLevels, onSelect, onPrev, onNext, prevLabel, nextLabel }: CalendarProps) {
   const dayHeaders = getDayHeaders(locale);
   const firstDow = (new Date(year, month - 1, 1).getDay() + 6) % 7;
   const daysInMonth = new Date(year, month, 0).getDate();
@@ -89,15 +89,9 @@ function Calendar({ year, month, selectedDate, today, maxDate, closedDates, loca
     return false;
   }
 
-  function availabilityDot(d: number) {
-    const dateStr = toStr(d);
-    const occupied = dayOccupancy[dateStr] ?? 0;
-    // Approximate daily capacity (assume ~3 lunch slots + 3 dinner slots)
-    const dailyCap = topePersonas * 6;
-    const ratio = occupied / dailyCap;
-    if (ratio >= 0.9) return "hi";
-    if (ratio >= 0.6) return "mid";
-    return "ok";
+  function availabilityDot(d: number): NivelDia {
+    // Verde sin reservas, amarillo desde 1, naranja desde 4 y rojo si está lleno (src/lib/nivel-dia.ts)
+    return dayLevels[toStr(d)] ?? "ok";
   }
 
   const canGoPrev = year > new Date().getFullYear() || (year === new Date().getFullYear() && month > new Date().getMonth() + 1);
@@ -155,8 +149,8 @@ interface Props {
   diasCerrados: DiaCerrado[];
   limiteGrupo: number;
   antelacionMax: number;
-  topePersonas: number;
-  dayOccupancy: Record<string, number>;
+  /** Color de cada día en el calendario, calculado en el servidor (los que faltan, verdes) */
+  dayLevels: Record<string, NivelDia>;
   embed?: boolean;
   /** Personas elegidas en la web (?personas=) */
   initialPersonas?: number;
@@ -174,7 +168,7 @@ type EmbedSuccess = {
   nombre: string;
 };
 
-export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, antelacionMax, topePersonas, dayOccupancy, embed, initialPersonas, initialFecha, origen }: Props) {
+export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, antelacionMax, dayLevels, embed, initialPersonas, initialFecha, origen }: Props) {
   const t = useTranslations("form");
   const tConf = useTranslations("confirmation");
   const locale = useLocale();
@@ -482,8 +476,7 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
               selectedDate={selectedDate}
               today={today} maxDate={maxDate}
               closedDates={closedDates} locale={locale}
-              dayOccupancy={dayOccupancy}
-              topePersonas={topePersonas}
+              dayLevels={dayLevels}
               onSelect={handleDateSelect}
               onPrev={prevMonth} onNext={nextMonth}
               prevLabel={t("mes_anterior")} nextLabel={t("mes_siguiente")}
