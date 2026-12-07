@@ -71,6 +71,22 @@ export async function GET() {
     checks.web_push = { error: String(e) };
   }
 
+  // 5b. Claves VAPID: las valida igual que al enviar un aviso, sin enviar nada.
+  // Los mensajes de error de web-push no incluyen las claves (como mucho, el «subject»).
+  try {
+    const webpush = (await import("web-push")).default;
+    const pub = process.env.VAPID_PUBLIC_KEY;
+    const priv = process.env.VAPID_PRIVATE_KEY;
+    if (!pub || !priv) {
+      checks.vapid = { error: `faltan claves: ${!pub ? "VAPID_PUBLIC_KEY " : ""}${!priv ? "VAPID_PRIVATE_KEY" : ""}`.trim() };
+    } else {
+      webpush.setVapidDetails(process.env.VAPID_SUBJECT ?? "mailto:admin@cortedemanga.es", pub, priv);
+      checks.vapid = "ok";
+    }
+  } catch (e) {
+    checks.vapid = { error: e instanceof Error ? e.message : String(e) };
+  }
+
   // 6. PendientesList import (triggers full client component module resolution)
   try {
     await import("@/components/admin/PendientesList");

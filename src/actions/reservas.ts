@@ -217,7 +217,7 @@ export async function createReserva(
     title: esPendiente ? "Nueva solicitud pendiente" : "Nueva reserva",
     body: `${data.nombre} ${data.apellido} · ${data.personas} pers. · ${data.hora}`,
     url: "/admin",
-  }).catch(() => {}));
+  }).catch((err) => console.error("[PUSH] No se pudo avisar de la reserva:", err instanceof Error ? err.message : err)));
 
   // Admin email with full daily schedule
   background.push((async () => {

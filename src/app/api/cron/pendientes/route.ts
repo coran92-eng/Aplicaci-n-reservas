@@ -44,7 +44,7 @@ export async function GET(request: Request) {
 
   const resumen = {
     pendientes: lista.length,
-    push: push.status,
+    push: push.status === "fulfilled" ? "ok" : `error: ${push.reason instanceof Error ? push.reason.message : String(push.reason)}`,
     email: email.status === "fulfilled" ? email.value : false,
   };
   console.log("[PENDIENTES]", JSON.stringify(resumen));
