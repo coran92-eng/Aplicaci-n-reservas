@@ -122,10 +122,14 @@ export function PushNotificationToggle() {
 
   if (state === "unsupported") return null;
 
+  // En el móvil, solo el icono (zona de toque de 44 px); el texto se ve a partir de 640 px y
+  // siempre lo leen los lectores de pantalla.
+  const base = "inline-flex h-11 min-w-11 items-center justify-center gap-1.5 rounded-full text-sm sm:px-1";
+
   if (state === "loading") {
     return (
-      <span className="flex items-center gap-1 opacity-40 cursor-wait">
-        <Bell className="h-3.5 w-3.5" />
+      <span className={`${base} text-gray-400 opacity-40 cursor-wait`} aria-hidden="true">
+        <Bell className="h-5 w-5" />
       </span>
     );
   }
@@ -133,11 +137,11 @@ export function PushNotificationToggle() {
   if (state === "denied") {
     return (
       <span
-        className="flex items-center gap-1 opacity-40 cursor-not-allowed"
+        className={`${base} text-gray-400 opacity-60 cursor-not-allowed`}
         title="Notificaciones bloqueadas en el navegador"
       >
-        <BellOff className="h-3.5 w-3.5" />
-        Bloqueado
+        <BellOff className="h-5 w-5" />
+        <span className="sr-only sm:not-sr-only">Bloqueado</span>
       </span>
     );
   }
@@ -148,11 +152,11 @@ export function PushNotificationToggle() {
         type="button"
         onClick={handleDisable}
         disabled={busy}
-        className="flex items-center gap-1 text-green-400 hover:text-green-300 disabled:opacity-50"
-        title="Push activo — click para desactivar"
+        className={`${base} text-green-600 hover:text-green-700 disabled:opacity-50`}
+        title="Push activo — toca para desactivar"
       >
-        <Bell className="h-3.5 w-3.5" />
-        Push activo
+        <Bell className="h-5 w-5" />
+        <span className="sr-only sm:not-sr-only">Push activo</span>
       </button>
     );
   }
@@ -162,11 +166,11 @@ export function PushNotificationToggle() {
       type="button"
       onClick={handleEnable}
       disabled={busy}
-      className="flex items-center gap-1 opacity-70 hover:opacity-100 disabled:opacity-50"
+      className={`${base} text-gray-400 hover:text-gray-900 disabled:opacity-50`}
       title="Activar notificaciones push"
     >
-      <Bell className="h-3.5 w-3.5" />
-      Activar push
+      <Bell className="h-5 w-5" />
+      <span className="sr-only sm:not-sr-only">Activar push</span>
     </button>
   );
 }

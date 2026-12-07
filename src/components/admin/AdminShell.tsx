@@ -5,6 +5,7 @@ import { usePathname } from "next/navigation";
 import { Calculator, LogOut } from "lucide-react";
 import { logoutAdmin } from "@/actions/admin";
 import { PushNotificationToggle } from "@/components/admin/PushNotificationToggle";
+import { RefreshButton } from "@/components/admin/RefreshButton";
 import { ServiceWorkerRegistrar } from "@/components/admin/ServiceWorkerRegistrar";
 import { BottomNav } from "@/components/admin/BottomNav";
 
@@ -22,14 +23,19 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
       <ServiceWorkerRegistrar />
 
       {/* Top bar */}
-      <header className="fixed top-0 left-0 right-0 z-40 h-14 bg-white border-b border-gray-100 flex items-center justify-between px-5">
-        <span className="text-sm font-semibold text-gray-900">
-          Corte de Manga{" "}
-          <span className="text-red-500">·</span>{" "}
-          <span className="font-normal text-gray-400">Admin</span>
+      {/* En el móvil los botones de la derecha van solo con icono (el texto, para lectores de pantalla)
+          para que quepan sin que el título se parta en varias líneas. */}
+      <header className="fixed top-0 left-0 right-0 z-40 h-14 bg-white border-b border-gray-100 flex items-center justify-between gap-2 px-4 sm:px-5">
+        <span className="min-w-0 truncate text-sm font-semibold text-gray-900">
+          Corte de Manga
+          <span className="hidden sm:inline">
+            {" "}
+            <span className="text-red-500">·</span>{" "}
+            <span className="font-normal text-gray-400">Admin</span>
+          </span>
         </span>
 
-        <div className="flex items-center gap-3">
+        <div className="flex shrink-0 items-center gap-1 sm:gap-3">
           {/* Calculadora de menús de grupo: siempre a mano, en todas las pantallas del panel */}
           <Link
             href="/admin/grupos"
@@ -41,8 +47,10 @@ export function AdminShell({ children }: { children: React.ReactNode }) {
             }
           >
             <Calculator className="h-5 w-5" />
-            Grupos
+            <span className="sr-only sm:not-sr-only">Grupos</span>
           </Link>
+          {/* En el iPhone, con el panel en la pantalla de inicio, no hay otra forma de recargar */}
+          <RefreshButton />
           <PushNotificationToggle />
           <form action={logoutAdmin}>
             <button
