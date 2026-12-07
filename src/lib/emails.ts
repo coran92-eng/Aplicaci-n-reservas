@@ -2,6 +2,7 @@ import { Resend } from "resend";
 import { APP_URL } from "./app-url";
 import { ADDRESS, PHONE_DISPLAY, RESTAURANT_PHONE, SITE, telHref, waLink } from "./site";
 import { GRUPO_MIN, grupoUrl, servicioDeHora, type Servicio } from "./resenas";
+import { fechaCorta, nombreCompleto, type PendienteAviso } from "./pendientes-aviso";
 
 function getResend(): Resend {
   const key = process.env.RESEND_API_KEY;
@@ -1280,6 +1281,73 @@ export async function sendAdminNotification(data: {
   } catch (err) {
     console.error("[ADMIN_NOTIFY] Failed:", err);
   }
+}
+
+// ── Recordatorio al bar: solicitudes sin contestar ─────────────
+
+export async function sendAdminPendientesRecordatorio(lista: PendienteAviso[]): Promise<boolean> {
+  const adminEmail = process.env.ADMIN_EMAIL;
+  if (!adminEmail || !lista.length) return false;
+  const { subject, html, text } = correoPendientes(lista);
+  try {
+    await sendEmail({ from: FROM, to: adminEmail, subject, html, text });
+    return true;
+  } catch (err) {
+    console.error("[PENDIENTES] Falló el correo:", err);
+    return false;
+  }
+}
+
+/** Asunto, HTML y texto del recordatorio (aparte, para poder verlo sin enviarlo). */
+export function correoPendientes(lista: PendienteAviso[]): { subject: string; html: string; text: string } {
+  const n = lista.length;
+  const p = lista[0];
+  const subject = n === 1
+    ? `⏳ Sin contestar — ${nombreCompleto(p)} · ${p.personas} p. · ${fechaCorta(p.fecha)} ${p.hora.slice(0, 5)}`
+    : `⏳ ${n} solicitudes sin contestar`;
+  const panelHref = `${APP_URL}/admin/pendientes`;
+
+  const filas = lista
+    .map((r) => {
+      const badge = r.urgencia
+        ? `<span style="background:#ef4444;color:#fff;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:700;margin-left:6px">${r.urgencia.toUpperCase()}</span>`
+        : "";
+      const notas = r.notas_cliente?.trim() ? r.notas_cliente.trim().slice(0, 200) : "";
+      const tel = r.telefono
+        ? ` · <a href="tel:${escapeHtml(r.telefono)}" style="color:#2563eb;text-decoration:none">${escapeHtml(r.telefono)}</a>`
+        : "";
+      return `<tr><td style="padding:12px 0;border-top:1px solid #f3f4f6">
+      <p style="margin:0;font-size:15px;font-weight:700;color:#111">${escapeHtml(nombreCompleto(r))}${badge}</p>
+      <p style="margin:4px 0 0;font-size:13px;color:#374151">${escapeHtml(formatFechaEmail(r.fecha, "es"))} · ${r.hora.slice(0, 5)} · <strong>${r.personas} personas</strong></p>
+      <p style="margin:4px 0 0;font-size:13px;color:#6b7280">Pedida ${r.espera}${tel}</p>
+      ${notas ? `<p style="margin:6px 0 0;font-size:13px;color:#374151;background:#fefce8;padding:4px 6px">${escapeHtml(notas).replace(/\r?\n/g, "<br>")}</p>` : ""}
+    </td></tr>`;
+    })
+    .join("");
+
+  const html = `<!DOCTYPE html><html><body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Arial,sans-serif;background:#f9fafb;padding:24px;margin:0">
+<div style="max-width:520px;background:#fff;border-radius:10px;padding:28px;border:1px solid #e5e7eb;box-shadow:0 1px 3px rgba(0,0,0,.05)">
+  <p style="margin:0 0 4px;font-size:11px;font-weight:700;color:#9ca3af;letter-spacing:2px;text-transform:uppercase">${RESTAURANT_NAME}</p>
+  <p style="margin:0 0 16px"><span style="background:#f59e0b;color:#000;padding:3px 10px;border-radius:4px;font-size:12px;font-weight:700">SIN CONTESTAR</span></p>
+  <h2 style="margin:0 0 8px;font-size:22px;color:#111;font-weight:700">${n === 1 ? "Una solicitud espera respuesta" : `${n} solicitudes esperan respuesta`}</h2>
+  <p style="margin:0 0 12px;font-size:14px;color:#6b7280">${n === 1 ? "El cliente sigue esperando: apruébala o recházala en el panel." : "Los clientes siguen esperando: apruébalas o recházalas en el panel."}</p>
+  <table style="width:100%;border-collapse:collapse">${filas}</table>
+  <p style="margin:20px 0 0"><a href="${panelHref}" style="display:inline-block;background:#111827;color:#fff;padding:10px 20px;border-radius:6px;text-decoration:none;font-size:14px;font-weight:600">Ver pendientes →</a></p>
+</div>
+</body></html>`;
+
+  const text =
+    `${RESTAURANT_NAME} — ${subject}\n\n` +
+    lista
+      .map((r) =>
+        `${nombreCompleto(r)}${r.urgencia ? ` (${r.urgencia.toUpperCase()})` : ""}\n` +
+        `${formatFechaEmail(r.fecha, "es")} · ${r.hora.slice(0, 5)} · ${r.personas} personas\n` +
+        `Pedida ${r.espera}${r.telefono ? ` · ${r.telefono}` : ""}`,
+      )
+      .join("\n\n") +
+    `\n\nPanel: ${panelHref}`;
+
+  return { subject, html, text };
 }
 
 // ── Email 7: Enlace de acceso al panel ─────────────────────────
