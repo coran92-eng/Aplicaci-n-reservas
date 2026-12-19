@@ -155,7 +155,8 @@ function maxCap(ops: Opcion[]): number {
 
 const PESO = {
   sitioSobrante: 10,
-  mesaExtra: 4,
+  /** Por cada mesa física de más que hay que mover para juntar. */
+  mesaExtra: 6,
   zona: 6,
   plazaPerdida: 1,
   opcionBloqueada: 0.5,
@@ -181,13 +182,15 @@ export function sugerir(args: {
   const libres = opcionesLibres(ops, ocupaciones, inicio, fin, excluirReservaId);
   const prioridadZona = new Map(sala.zonas.map((z) => [z.id, z.prioridad]));
   const orden = new Map(sala.unidades.map((u) => [u.id, u.orden]));
+  const mesaFisica = new Map(sala.unidades.map((u) => [u.id, u.mesa ?? u.id]));
+  const mesasQueJuntar = (o: Opcion) => new Set(o.unidades.map((u) => mesaFisica.get(u) ?? u)).size;
 
   const candidatas = libres.filter((o) => o.capMin <= personas && personas <= o.capMax);
 
   const res: Sugerencia[] = candidatas.map((op) => {
     const motivos: string[] = [];
     const sobran = op.capMax - personas;
-    const extra = op.unidades.length - 1;
+    const extra = mesasQueJuntar(op) - 1;
     const zona = prioridadZona.get(op.zona) ?? 0;
 
     const deMismaZona = libres.filter((o) => o.zona === op.zona);
@@ -197,7 +200,7 @@ export function sugerir(args: {
 
     if (sobran === 0) motivos.push("Encaja justo");
     else motivos.push(`Sobran ${sobran} sitio${sobran === 1 ? "" : "s"}`);
-    if (extra > 0) motivos.push(`Junta ${op.unidades.length} mesas`);
+    if (extra > 0) motivos.push(`Junta ${extra + 1} mesas`);
     if (zona > 0) motivos.push(sala.zonas.find((z) => z.id === op.zona)?.nombre ?? op.zona);
     if (plazasPerdidas > 0) {
       const nombreZona = sala.zonas.find((z) => z.id === op.zona)?.nombre.toLowerCase() ?? op.zona;

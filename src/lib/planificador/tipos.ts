@@ -21,6 +21,11 @@ export interface Unidad {
   capMax: number;
   /** Orden para pintar filas y desempatar sugerencias. */
   orden: number;
+  /**
+   * Mesa física a la que pertenece (p. ej. los dos extremos de la mesa 7 son la
+   * misma mesa). Si falta, la unidad es una mesa por sí sola.
+   */
+  mesa?: string;
 }
 
 /** Una forma válida de juntar varias unidades. */

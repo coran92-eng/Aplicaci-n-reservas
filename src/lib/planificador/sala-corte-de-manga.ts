@@ -12,8 +12,11 @@
 //   Mesas 10–13: de 2, móviles, se juntan en cualquier combinación y admiten
 //   cabeceras como las de abajo (k mesas => hasta 2k + 2; las 4 juntas = 10).
 //
-// Confirmado por el dueño el 19-dic-2026. Pendiente: cuántas plazas da la
-// mesa 7 con mesitas auxiliares (grupos de 15+); hasta entonces, a mano.
+//   Mesa 7 ampliada: con mesitas auxiliares llega a 16–18 personas (grupos
+//   de 15 o más). La fila 1–6 no se junta con la 7.
+//
+// Confirmado por el dueño el 19-dic-2026. Pendiente: si las mesitas
+// auxiliares quitan sitio a alguna otra mesa.
 
 import type { Combinacion, Sala, Unidad, Zona } from "./tipos";
 
@@ -34,8 +37,8 @@ export const UNIDADES: Unidad[] = [
     capMax: 2,
     orden: i + 1,
   })),
-  { id: "m7a", nombre: "Mesa 7 · extremo A", zona: "baja", capMin: 1, capMax: 5, orden: 7 },
-  { id: "m7b", nombre: "Mesa 7 · extremo B", zona: "baja", capMin: 1, capMax: 5, orden: 7.5 },
+  { id: "m7a", nombre: "Mesa 7 · extremo A", zona: "baja", capMin: 1, capMax: 5, orden: 7, mesa: "m7" },
+  { id: "m7b", nombre: "Mesa 7 · extremo B", zona: "baja", capMin: 1, capMax: 5, orden: 7.5, mesa: "m7" },
   { id: "m8", nombre: "Mesa 8", zona: "arriba", capMin: 1, capMax: 6, orden: 8 },
   { id: "m9", nombre: "Mesa 9", zona: "arriba", capMin: 1, capMax: 6, orden: 9 },
   ...moviles.map((id, i) => ({
@@ -102,6 +105,14 @@ export const COMBINACIONES: Combinacion[] = [
     unidades: ["m7a", "m7b"],
     capMin: 6,
     capMax: 14,
+  },
+  {
+    id: "c-7-aux",
+    nombre: "Mesa 7 ampliada (con auxiliares)",
+    zona: "baja",
+    unidades: ["m7a", "m7b"],
+    capMin: 15,
+    capMax: 18,
   },
   ...combinacionesMoviles(),
 ];

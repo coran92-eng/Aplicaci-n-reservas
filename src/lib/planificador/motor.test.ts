@@ -126,8 +126,8 @@ describe("sugerencias", () => {
     expect(mejor(12, [ocupa("x", ["m7a"], "20:30")])).toBe("c-1-2-3-4-5");
   });
 
-  it("16 personas no caben en ninguna opción: se asigna a mano", () => {
-    expect(mejor(16)).toBeUndefined();
+  it("más de 18 personas no caben en ninguna opción: se asigna a mano", () => {
+    expect(mejor(19)).toBeUndefined();
   });
 
   it("una mesa queda libre justo cuando termina la anterior", () => {
@@ -159,7 +159,7 @@ describe("huecos por franja", () => {
     expect(a("20:00").maxGrupo).toBe(2); // a las 20:00 cabría más, pero se cruzaría con las 21:00
     expect(a("21:30").maxGrupo).toBe(2);
     expect(a("21:30").unidadesLibres).toEqual(["m6"]);
-    expect(a("23:15").maxGrupo).toBe(14);
+    expect(a("23:15").maxGrupo).toBe(18); // la 7 ampliada con auxiliares
 
     const conArriba = huecos({ sala: SALA, ocupaciones: ocup, desde: t("21:30"), hasta: t("21:45"), zonasAbiertas: AMBAS });
     expect(conArriba[0].maxGrupo).toBe(10);
@@ -246,5 +246,16 @@ describe("«si abrís arriba…»", () => {
   it("10 personas arriba: las cuatro mesas móviles con cabeceras", () => {
     const r = dondeSentar({ sala: SALA, ocupaciones: llena, personas: 10, inicio: t("21:30"), zonasAbiertas: AMBAS });
     expect(r.completos[0].opcion.id).toBe("c-10-11-12-13");
+  });
+});
+
+describe("mesa 7 ampliada", () => {
+  it("16 o 18 personas: la 7 con mesitas auxiliares", () => {
+    const s = (p: number) =>
+      sugerir({ sala: SALA, ocupaciones: [], personas: p, inicio: t("21:00"), fin: t("21:00") + 135, zonasAbiertas: SOLO_BAJA })[0]?.opcion.id;
+    expect(s(16)).toBe("c-7-aux");
+    expect(s(18)).toBe("c-7-aux");
+    expect(s(14)).toBe("c-7");
+    expect(s(19)).toBeUndefined();
   });
 });
