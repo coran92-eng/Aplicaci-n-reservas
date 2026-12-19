@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { createServiceClient } from "@/lib/supabase/server";
 import { requireAdmin, requireSala } from "@/lib/require-admin";
 import { fechaServicioBarcelona, minutosServicioAhora, nowBarcelona, todayBarcelona } from "@/lib/utils";
-import { cargarDia, horasConMesaDia, leerConfigMotor } from "@/lib/motor-db";
+import { cargarDia, fijarMesaAlLlegar, horasConMesaDia, leerConfigMotor } from "@/lib/motor-db";
 import {
   asignar,
   dondeSentar,
@@ -154,6 +154,7 @@ export async function cambiarEstadoExterna(
     .update({ estado, updated_at: new Date().toISOString() })
     .eq("id", id);
   if (error) return { ok: false, error: error.message };
+  if (estado === "llegado") await fijarMesaAlLlegar("reservas_externas", id);
   refrescar();
   return { ok: true };
 }
@@ -180,6 +181,7 @@ export async function marcarEstado(input: {
   const { data, error } = await q.select("id");
   if (error) return { ok: false, error: error.message };
   if (!data || data.length === 0) return { ok: false, error: "estado_cambiado" };
+  if (input.estado === "llegado") await fijarMesaAlLlegar(input.tipo === "app" ? "reservas" : "reservas_externas", input.id);
   refrescar();
   return { ok: true };
 }
@@ -206,6 +208,9 @@ export async function terminarReserva(input: { tipo: "app" | "externa"; id: stri
   if ("error" in d) return { ok: false, error: d.error };
   const transcurrido = minutosServicioAhora() - d.inicio;
   if (transcurrido < 0) return { ok: false, error: "aun_no_ha_empezado" };
+  // Antes de acortar: que se quede en la mesa donde estaba (con menos tiempo, el motor podría
+  // pintarla en otra que ahora le cuadre mejor).
+  if (d.fila.estado === "confirmada" || d.fila.estado === "llegado") await fijarMesaAlLlegar(tabla, input.id);
   const nueva = Math.max(15, Math.min(d.actual, Math.ceil(transcurrido / 5) * 5));
   const cambios: Record<string, unknown> = { duracion_min: nueva, estado: "llegado" };
   if (tabla === "reservas_externas") cambios.updated_at = new Date().toISOString();

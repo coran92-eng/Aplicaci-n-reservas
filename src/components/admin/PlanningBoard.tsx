@@ -502,7 +502,7 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
                             <span className="min-w-0 truncate"><span className="font-semibold">{r.hora}</span> {r.nombre}</span>
                             <span className="flex-1" />
                             {av.alergia && <span className="shrink-0 rounded bg-red-600 px-1 font-semibold text-white">{corta ? "⚠️" : "⚠️ alergia"}</span>}
-                            {r.fijada && <span className="shrink-0">📌</span>}
+                            {r.fijada && r.estado !== "llegado" && <span className="shrink-0">📌</span>}
                             {r.pago === "pendiente" && (
                               <span className="shrink-0 rounded bg-red-100 px-1 font-semibold text-red-700">
                                 {corta ? "💶" : `💶 ${r.senal != null ? `${eur(r.senal)} € ` : ""}sin pagar`}
@@ -910,7 +910,13 @@ function Detalle({
 
         <p className="mt-3 text-sm">
           Mesa: <span className="font-medium">{r.opcion ? r.opcion.nombre : "sin mesa"}</span>
-          {r.fijada ? " (puesta a mano)" : r.opcion ? " (la ha elegido el motor)" : ""}
+          {r.fijada && r.estado === "llegado"
+            ? " (ya están sentados: no se mueve)"
+            : r.fijada
+              ? " (puesta a mano)"
+              : r.opcion
+                ? " (la ha elegido el motor)"
+                : ""}
         </p>
 
         {r.grande && (

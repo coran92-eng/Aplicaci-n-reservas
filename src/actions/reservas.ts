@@ -16,7 +16,7 @@ import { requireAdmin, isAdmin } from "@/lib/require-admin";
 import { sendPushToAll } from "@/lib/push";
 import { sendConfirmationWhatsApp, sendPendingWhatsApp } from "@/lib/whatsapp";
 import { todayBarcelona, nowBarcelona, generateTimeSlots } from "@/lib/utils";
-import { cabeReserva, horasConMesaDia } from "@/lib/motor-db";
+import { cabeReserva, fijarMesaAlLlegar, horasConMesaDia } from "@/lib/motor-db";
 import { headers } from "next/headers";
 import type {
   Reserva,
@@ -445,6 +445,7 @@ export async function updateEstadoReserva(
   }
   // 0 filas = la reserva estaba cancelada/rechazada: antes se devolvía ok y la UI mentía.
   if (!updated || updated.length === 0) return { ok: false, error: "estado_cerrado" };
+  if (estado === "llegado") await fijarMesaAlLlegar("reservas", id);
 
   revalidatePath("/admin", "layout");
   return { ok: true };
