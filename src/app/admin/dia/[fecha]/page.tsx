@@ -3,6 +3,8 @@ import { ReservationList } from "@/components/admin/ReservationList";
 import { DayNavigation } from "@/components/admin/DayNavigation";
 import { AutoRefresh } from "@/components/admin/AutoRefresh";
 import type { Reserva } from "@/lib/supabase/types";
+import { notFound } from "next/navigation";
+import { requireAdmin } from "@/lib/require-admin";
 
 export const dynamic = "force-dynamic";
 
@@ -11,6 +13,8 @@ export default async function DiaPage({
 }: {
   params: { fecha: string };
 }) {
+  await requireAdmin();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) notFound();
   const supabase = createServiceClient();
 
   const { data } = await supabase

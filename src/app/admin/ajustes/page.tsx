@@ -9,9 +9,12 @@ import { AjustesCierreRapido } from "@/components/admin/AjustesCierreRapido";
 import { AjustesMotor } from "@/components/admin/AjustesMotor";
 import type { DiaCerrado, FranjaBloqueada, Configuracion } from "@/lib/supabase/types";
 
+import { requireAdmin } from "@/lib/require-admin";
+
 export const dynamic = "force-dynamic";
 
 export default async function AjustesPage() {
+  await requireAdmin();
   const supabase = createServiceClient();
   const today = todayBarcelona();
 

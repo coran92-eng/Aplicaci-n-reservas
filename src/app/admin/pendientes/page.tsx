@@ -3,10 +3,12 @@ import type { Reserva } from "@/lib/supabase/types";
 import { PendientesList } from "@/components/admin/PendientesList";
 import { AutoRefresh } from "@/components/admin/AutoRefresh";
 import { Users } from "lucide-react";
+import { requireAdmin } from "@/lib/require-admin";
 
 export const dynamic = "force-dynamic";
 
 export default async function PendientesPage() {
+  await requireAdmin();
   let reservas: Reserva[] = [];
   let dbError: string | null = null;
 
