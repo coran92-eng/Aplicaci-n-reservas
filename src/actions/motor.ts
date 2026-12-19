@@ -19,6 +19,7 @@ import {
 
 const FECHA_RE = /^\d{4}-\d{2}-\d{2}$/;
 const HORA_RE = /^\d{2}:\d{2}$/;
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const MESAS_VALIDAS = new Set([...MESAS_BAJA, ...MESAS_ARRIBA]);
 
 function personasValidas(p: unknown): p is number {
@@ -54,6 +55,13 @@ export async function fijarMesas(input: {
 }
 
 /** Reserva de TheFork (u otra que no entra por la app) metida a mano en el planning. */
+export type PagoReserva = "sin_senal" | "pendiente" | "pagado";
+const PAGOS = new Set<PagoReserva>(["sin_senal", "pendiente", "pagado"]);
+const FUENTES_EXTERNAS = new Set(["thefork", "telefono", "whatsapp", "otra"]);
+const limpiaTexto = (v: string | undefined | null, max: number) => (v ?? "").trim().slice(0, max) || null;
+const limpiaSenal = (v: number | null | undefined) =>
+  typeof v === "number" && Number.isFinite(v) && v >= 0 && v <= 100000 ? Math.round(v * 100) / 100 : null;
+
 export async function crearReservaExterna(input: {
   fecha: string;
   hora: string;
@@ -61,24 +69,73 @@ export async function crearReservaExterna(input: {
   nombre: string;
   notas?: string;
   telefono?: string;
-  fuente?: "thefork" | "telefono" | "otra";
+  fuente?: "thefork" | "telefono" | "whatsapp" | "otra";
+  menu?: string;
+  pago?: PagoReserva | null;
+  senal?: number | null;
 }): Promise<{ ok: boolean; error?: string }> {
   await requireAdmin();
   if (!FECHA_RE.test(input.fecha) || !HORA_RE.test(input.hora) || !personasValidas(input.personas)) {
     return { ok: false, error: "datos" };
   }
+  if (!input.nombre?.trim()) return { ok: false, error: "nombre" };
+  const fuente = input.fuente && FUENTES_EXTERNAS.has(input.fuente) ? input.fuente : "thefork";
   const sc = createServiceClient();
-  const { error } = await sc.from("reservas_externas").insert({
-    fuente: input.fuente ?? "thefork",
+  const fila = {
+    fuente,
     fecha: input.fecha,
     hora: input.hora + ":00",
     personas: input.personas,
     nombre: input.nombre.trim().slice(0, 120),
-    notas: input.notas?.trim().slice(0, 500) || null,
-    telefono: input.telefono?.trim().slice(0, 40) || null,
+    notas: limpiaTexto(input.notas, 500),
+    telefono: limpiaTexto(input.telefono, 40),
     estado: "confirmada",
-  });
+  };
+  const extra = {
+    menu: limpiaTexto(input.menu, 120),
+    pago: input.pago && PAGOS.has(input.pago) ? input.pago : null,
+    senal_eur: limpiaSenal(input.senal),
+  };
+  let { error } = await sc.from("reservas_externas").insert({ ...fila, ...extra });
+  if (error) {
+    // Sin la migración 016: WhatsApp va como «otra» y el menú y el pago, en las notas
+    const resumen = [extra.menu, extra.pago === "pendiente" ? `Señal ${extra.senal_eur ?? "?"} € PENDIENTE` : extra.pago === "pagado" ? "Señal pagada" : null]
+      .filter(Boolean)
+      .join(" · ");
+    ({ error } = await sc.from("reservas_externas").insert({
+      ...fila,
+      fuente: fila.fuente === "whatsapp" ? "otra" : fila.fuente,
+      notas: [fila.fuente === "whatsapp" ? "WhatsApp" : null, resumen || null, fila.notas].filter(Boolean).join(" · ") || null,
+    }));
+  }
   if (error) return { ok: false, error: error.message };
+  refrescar();
+  return { ok: true };
+}
+
+/** Menú, pago y notas de una reserva (de la web o externa), desde el planning. */
+export async function guardarDetalles(input: {
+  tipo: "app" | "externa";
+  id: string;
+  menu: string;
+  pago: PagoReserva | null;
+  senal: number | null;
+  notas: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  await requireAdmin();
+  if (!UUID_RE.test(input.id)) return { ok: false, error: "id" };
+  const sc = createServiceClient();
+  const cambios: Record<string, unknown> = {
+    menu: limpiaTexto(input.menu, 120),
+    pago: input.pago && PAGOS.has(input.pago) ? input.pago : null,
+    senal_eur: limpiaSenal(input.senal),
+    updated_at: new Date().toISOString(),
+  };
+  if (input.tipo === "app") cambios.notas_internas = limpiaTexto(input.notas, 1000);
+  else cambios.notas = limpiaTexto(input.notas, 500);
+  const tabla = input.tipo === "app" ? "reservas" : "reservas_externas";
+  const { error } = await sc.from(tabla).update(cambios).eq("id", input.id);
+  if (error) return { ok: false, error: error.message.includes("column") ? "falta_migracion_016" : error.message };
   refrescar();
   return { ok: true };
 }

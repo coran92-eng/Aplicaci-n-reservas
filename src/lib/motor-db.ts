@@ -21,7 +21,7 @@ import {
 /** Estados que ocupan mesa. Las pendientes también: hasta que se rechacen, el sitio es suyo. */
 export const ESTADOS_OCUPAN = ["confirmada", "llegado", "pendiente_aprobacion"] as const;
 
-export type FuenteReserva = "app" | "thefork" | "walkin" | "telefono" | "otra";
+export type FuenteReserva = "app" | "thefork" | "walkin" | "telefono" | "whatsapp" | "otra";
 
 export interface ReservaPlan extends ReservaMotor {
   tipo: "app" | "externa";
@@ -32,7 +32,19 @@ export interface ReservaPlan extends ReservaMotor {
   estado: string;
   notas: string | null;
   telefono: string | null;
+  /** Menú de la reserva (p. ej. «Menú Navidad con bebida») */
+  menu: string | null;
+  /** Señal: sin_senal | pendiente | pagado */
+  pago: Pago | null;
+  /** Importe de la señal en € */
+  senal: number | null;
+  /** Notas del bar (solo reservas de la web; en las externas van en «notas») */
+  notasInternas: string | null;
 }
+
+export type Pago = "sin_senal" | "pendiente" | "pagado";
+const aPago = (v: unknown): Pago | null => (v === "sin_senal" || v === "pendiente" || v === "pagado" ? v : null);
+const aNum = (v: unknown): number | null => (v === null || v === undefined || v === "" ? null : Number.isFinite(Number(v)) ? Number(v) : null);
 
 export interface ConfigMotor {
   duraciones: Duraciones;
@@ -95,8 +107,12 @@ type FilaReserva = {
   notas_cliente: string | null;
   telefono: string | null;
   email: string | null;
+  notas_internas?: string | null;
   duracion_min?: number | null;
   mesas_fijadas?: string[] | null;
+  menu?: string | null;
+  pago?: string | null;
+  senal_eur?: number | string | null;
 };
 
 type FilaExterna = {
@@ -110,34 +126,33 @@ type FilaExterna = {
   telefono: string | null;
   duracion_min: number | null;
   mesas_fijadas: string[] | null;
+  menu?: string | null;
+  pago?: string | null;
+  senal_eur?: number | string | null;
 };
 
 async function leerReservasApp(sc: Supa, fecha: string): Promise<FilaReserva[]> {
-  const base = "id, nombre, apellido, hora, personas, estado, notas_cliente, telefono, email";
-  const r = await sc
-    .from("reservas")
-    .select(`${base}, duracion_min, mesas_fijadas`)
-    .eq("fecha", fecha)
-    .in("estado", [...ESTADOS_OCUPAN]);
-  if (!r.error) return (r.data ?? []) as FilaReserva[];
-  // Antes de aplicar 015_motor.sql no existen las columnas nuevas: se lee sin ellas.
-  const r2 = await sc.from("reservas").select(base).eq("fecha", fecha).in("estado", [...ESTADOS_OCUPAN]);
-  if (r2.error) throw new Error(r2.error.message);
-  return (r2.data ?? []) as FilaReserva[];
+  const base = "id, nombre, apellido, hora, personas, estado, notas_cliente, notas_internas, telefono, email";
+  // De más a menos columnas: si una migración aún no está aplicada, se lee sin sus columnas.
+  for (const extra of [", duracion_min, mesas_fijadas, menu, pago, senal_eur", ", duracion_min, mesas_fijadas", ""]) {
+    const r = await sc.from("reservas").select(base + extra).eq("fecha", fecha).in("estado", [...ESTADOS_OCUPAN]);
+    if (!r.error) return (r.data ?? []) as unknown as FilaReserva[];
+    if (extra === "") throw new Error(r.error.message);
+  }
+  return [];
 }
 
 async function leerExternas(sc: Supa, fecha: string): Promise<FilaExterna[]> {
-  const r = await sc
-    .from("reservas_externas")
-    .select("id, fuente, hora, personas, nombre, estado, notas, telefono, duracion_min, mesas_fijadas")
-    .eq("fecha", fecha)
-    .in("estado", ["confirmada", "llegado"]);
-  if (r.error) return []; // sin la tabla (015 sin aplicar) no hay externas
-  return (r.data ?? []) as FilaExterna[];
+  const base = "id, fuente, hora, personas, nombre, estado, notas, telefono, duracion_min, mesas_fijadas";
+  for (const extra of [", menu, pago, senal_eur", ""]) {
+    const r = await sc.from("reservas_externas").select(base + extra).eq("fecha", fecha).in("estado", ["confirmada", "llegado"]);
+    if (!r.error) return (r.data ?? []) as unknown as FilaExterna[];
+  }
+  return []; // sin la tabla (015 sin aplicar) no hay externas
 }
 
 function fuenteExterna(f: string): FuenteReserva {
-  return f === "thefork" || f === "telefono" ? f : "otra";
+  return f === "thefork" || f === "telefono" || f === "whatsapp" ? f : "otra";
 }
 
 export async function cargarDia(fecha: string, opts: { excluirId?: string; sc?: Supa } = {}): Promise<DiaMotor> {
@@ -160,6 +175,10 @@ export async function cargarDia(fecha: string, opts: { excluirId?: string; sc?: 
       inicio: minutos(hora),
       duracion: r.duracion_min ?? duracionPorHora(hora, cfg.duraciones),
       fijada: r.mesas_fijadas ?? null,
+      menu: r.menu ?? null,
+      pago: aPago(r.pago),
+      senal: aNum(r.senal_eur),
+      notasInternas: r.notas_internas ?? null,
     });
   }
   for (const e of ext) {
@@ -178,6 +197,10 @@ export async function cargarDia(fecha: string, opts: { excluirId?: string; sc?: 
       inicio: minutos(hora),
       duracion: e.duracion_min ?? duracionPorHora(hora, cfg.duraciones),
       fijada: e.mesas_fijadas ?? null,
+      menu: e.menu ?? null,
+      pago: aPago(e.pago),
+      senal: aNum(e.senal_eur),
+      notasInternas: null,
     });
   }
   reservas.sort((a, b) => a.inicio - b.inicio || a.nombre.localeCompare(b.nombre));
