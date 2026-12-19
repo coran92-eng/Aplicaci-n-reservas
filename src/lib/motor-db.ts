@@ -1,0 +1,222 @@
+// Datos del motor de reservas: lee del día las reservas de la app y las de TheFork (reservas_externas)
+// y la configuración (duraciones, interruptor del bloqueo, días con la planta de arriba abierta).
+// Solo servidor. Si algo falla al leer, devuelve null y quien llama sigue como antes del motor
+// (la reserva online nunca se rompe por el motor).
+import { createServiceClient } from "@/lib/supabase/server";
+import { generateTimeSlots } from "@/lib/utils";
+import {
+  asignar,
+  cabe,
+  duracionPorHora,
+  horasConMesa,
+  minutos,
+  opcionesSala,
+  DURACIONES_POR_DEFECTO,
+  type Duraciones,
+  type Opcion,
+  type ReservaMotor,
+  type Resultado,
+} from "@/lib/motor";
+
+/** Estados que ocupan mesa. Las pendientes también: hasta que se rechacen, el sitio es suyo. */
+export const ESTADOS_OCUPAN = ["confirmada", "llegado", "pendiente_aprobacion"] as const;
+
+export type FuenteReserva = "app" | "thefork" | "walkin" | "telefono" | "otra";
+
+export interface ReservaPlan extends ReservaMotor {
+  tipo: "app" | "externa";
+  fuente: FuenteReserva;
+  nombre: string;
+  /** "HH:MM" */
+  hora: string;
+  estado: string;
+  notas: string | null;
+  telefono: string | null;
+}
+
+export interface ConfigMotor {
+  duraciones: Duraciones;
+  /** Si la reserva online respeta el motor (se puede apagar en Ajustes si algo fallara) */
+  bloqueoActivo: boolean;
+  /** Días con la planta de arriba abierta (YYYY-MM-DD) */
+  arribaFechas: string[];
+}
+
+export interface DiaMotor {
+  fecha: string;
+  reservas: ReservaPlan[];
+  cfg: ConfigMotor;
+  arriba: boolean;
+  opciones: Opcion[];
+}
+
+type Supa = ReturnType<typeof createServiceClient>;
+
+const num = (v: unknown, def: number) => (typeof v === "number" && v >= 15 && v <= 600 ? v : def);
+
+export async function leerConfigMotor(sc: Supa): Promise<ConfigMotor> {
+  const { data } = await sc.from("configuracion").select("clave, valor");
+  const c: Record<string, unknown> = {};
+  for (const row of (data ?? []) as { clave: string; valor: unknown }[]) c[row.clave] = row.valor;
+  const d = DURACIONES_POR_DEFECTO;
+  return {
+    duraciones: {
+      desayuno: num(c.duracion_desayuno_min, d.desayuno),
+      comida: num(c.duracion_comida_min, d.comida),
+      tarde: num(c.duracion_tarde_min, d.tarde),
+      cena: num(c.duracion_cena_min, d.cena),
+      noche: num(c.duracion_noche_min, d.noche),
+    },
+    bloqueoActivo: c.motor_bloqueo_activo === undefined ? true : c.motor_bloqueo_activo !== false,
+    arribaFechas: Array.isArray(c.planta_arriba_fechas)
+      ? (c.planta_arriba_fechas as unknown[]).filter((x): x is string => typeof x === "string")
+      : [],
+  };
+}
+
+type FilaReserva = {
+  id: string;
+  nombre: string;
+  apellido: string;
+  hora: string;
+  personas: number;
+  estado: string;
+  notas_cliente: string | null;
+  telefono: string | null;
+  email: string | null;
+  duracion_min?: number | null;
+  mesas_fijadas?: string[] | null;
+};
+
+type FilaExterna = {
+  id: string;
+  fuente: string;
+  hora: string;
+  personas: number;
+  nombre: string;
+  estado: string;
+  notas: string | null;
+  telefono: string | null;
+  duracion_min: number | null;
+  mesas_fijadas: string[] | null;
+};
+
+async function leerReservasApp(sc: Supa, fecha: string): Promise<FilaReserva[]> {
+  const base = "id, nombre, apellido, hora, personas, estado, notas_cliente, telefono, email";
+  const r = await sc
+    .from("reservas")
+    .select(`${base}, duracion_min, mesas_fijadas`)
+    .eq("fecha", fecha)
+    .in("estado", [...ESTADOS_OCUPAN]);
+  if (!r.error) return (r.data ?? []) as FilaReserva[];
+  // Antes de aplicar 015_motor.sql no existen las columnas nuevas: se lee sin ellas.
+  const r2 = await sc.from("reservas").select(base).eq("fecha", fecha).in("estado", [...ESTADOS_OCUPAN]);
+  if (r2.error) throw new Error(r2.error.message);
+  return (r2.data ?? []) as FilaReserva[];
+}
+
+async function leerExternas(sc: Supa, fecha: string): Promise<FilaExterna[]> {
+  const r = await sc
+    .from("reservas_externas")
+    .select("id, fuente, hora, personas, nombre, estado, notas, telefono, duracion_min, mesas_fijadas")
+    .eq("fecha", fecha)
+    .in("estado", ["confirmada", "llegado"]);
+  if (r.error) return []; // sin la tabla (015 sin aplicar) no hay externas
+  return (r.data ?? []) as FilaExterna[];
+}
+
+function fuenteExterna(f: string): FuenteReserva {
+  return f === "thefork" || f === "telefono" ? f : "otra";
+}
+
+export async function cargarDia(fecha: string, opts: { excluirId?: string; sc?: Supa } = {}): Promise<DiaMotor> {
+  const sc = opts.sc ?? createServiceClient();
+  const [cfg, app, ext] = await Promise.all([leerConfigMotor(sc), leerReservasApp(sc, fecha), leerExternas(sc, fecha)]);
+  const reservas: ReservaPlan[] = [];
+  for (const r of app) {
+    if (r.id === opts.excluirId) continue;
+    const hora = r.hora.slice(0, 5);
+    reservas.push({
+      id: r.id,
+      tipo: "app",
+      fuente: r.email?.endsWith("@internal.local") ? "walkin" : "app",
+      nombre: `${r.nombre} ${r.apellido}`.trim(),
+      hora,
+      estado: r.estado,
+      notas: r.notas_cliente,
+      telefono: r.telefono,
+      personas: r.personas,
+      inicio: minutos(hora),
+      duracion: r.duracion_min ?? duracionPorHora(hora, cfg.duraciones),
+      fijada: r.mesas_fijadas ?? null,
+    });
+  }
+  for (const e of ext) {
+    if (e.id === opts.excluirId) continue;
+    const hora = e.hora.slice(0, 5);
+    reservas.push({
+      id: e.id,
+      tipo: "externa",
+      fuente: fuenteExterna(e.fuente),
+      nombre: e.nombre || "Sin nombre",
+      hora,
+      estado: e.estado,
+      notas: e.notas,
+      telefono: e.telefono,
+      personas: e.personas,
+      inicio: minutos(hora),
+      duracion: e.duracion_min ?? duracionPorHora(hora, cfg.duraciones),
+      fijada: e.mesas_fijadas ?? null,
+    });
+  }
+  reservas.sort((a, b) => a.inicio - b.inicio || a.nombre.localeCompare(b.nombre));
+  const arriba = cfg.arribaFechas.includes(fecha);
+  return { fecha, reservas, cfg, arriba, opciones: opcionesSala(arriba) };
+}
+
+export async function planDia(fecha: string): Promise<DiaMotor & { resultado: Resultado }> {
+  const dia = await cargarDia(fecha);
+  return { ...dia, resultado: asignar(dia.reservas, dia.opciones) };
+}
+
+/** El grupo más grande que el motor sabe sentar ese día; por encima, lo decide el bar a mano. */
+export function maxPersonasMotor(opciones: Opcion[]): number {
+  return Math.max(...opciones.map((o) => o.max));
+}
+
+/**
+ * Horas de la reserva online en las que cabe un grupo. null = el motor no se aplica
+ * (apagado, grupo más grande que cualquier mesa, o error al leer): se sigue como antes.
+ */
+export async function horasConMesaDia(fecha: string, personas: number, horas?: string[]): Promise<string[] | null> {
+  try {
+    const dia = await cargarDia(fecha);
+    if (!dia.cfg.bloqueoActivo || personas > maxPersonasMotor(dia.opciones)) return null;
+    return horasConMesa(dia.reservas, horas ?? generateTimeSlots(), personas, dia.opciones, dia.cfg.duraciones);
+  } catch (err) {
+    console.error("[MOTOR] No se pudieron calcular las horas con mesa:", err);
+    return null;
+  }
+}
+
+/** ¿Cabe esta reserva? null = el motor no se aplica (ver horasConMesaDia). */
+export async function cabeReserva(
+  fecha: string,
+  hora: string,
+  personas: number,
+  excluirId?: string,
+): Promise<boolean | null> {
+  try {
+    const dia = await cargarDia(fecha, { excluirId });
+    if (!dia.cfg.bloqueoActivo || personas > maxPersonasMotor(dia.opciones)) return null;
+    const h = hora.slice(0, 5);
+    return cabe(
+      dia.reservas,
+      { id: "__nueva__", inicio: minutos(h), duracion: duracionPorHora(h, dia.cfg.duraciones), personas },
+      dia.opciones,
+    );
+  } catch (err) {
+    console.error("[MOTOR] No se pudo comprobar si cabe la reserva:", err);
+    return null;
+  }
+}

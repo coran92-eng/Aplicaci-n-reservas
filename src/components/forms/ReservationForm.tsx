@@ -14,6 +14,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { reservaSchema, MAX_PERSONAS_ONLINE, type ReservaInput } from "@/lib/validations";
 import { waLink } from "@/lib/site";
 import { createReserva, getAvailableSlots } from "@/actions/reservas";
+import { getHorasConMesa } from "@/actions/motor";
 import { generateTimeSlots, todayBarcelona, addDaysToDate, nowBarcelona } from "@/lib/utils";
 import type { FranjaBloqueada, DiaCerrado } from "@/lib/supabase/types";
 import type { NivelDia } from "@/lib/nivel-dia";
@@ -191,6 +192,9 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
   const [dbError, setDbError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const [alternatives, setAlternatives] = useState<string[]>([]);
+  // Horas con mesa para ese grupo según el motor de reservas. undefined = calculando;
+  // null = el motor no se aplica (se ofrecen las horas de siempre).
+  const [horasMotor, setHorasMotor] = useState<string[] | null | undefined>(undefined);
   const [embedSuccess, setEmbedSuccess] = useState<EmbedSuccess | null>(null);
   const timeSlotsRef = useRef<HTMLDivElement>(null);
   const step2Ref = useRef<HTMLDivElement>(null);
@@ -218,8 +222,10 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
     const nowMins = selectedDate === today
       ? (() => { const n = nowBarcelona(); return n.getHours() * 60 + n.getMinutes(); })()
       : -1;
+    const conMesa = Array.isArray(horasMotor) ? new Set(horasMotor) : null;
     return allSlots.filter((slot) => {
       if (blocked.has(slot)) return false;
+      if (conMesa && !conMesa.has(slot)) return false;
       if (nowMins >= 0) {
         const [hh, mm] = slot.split(":").map(Number);
         if (hh === 0) return true;
@@ -228,6 +234,28 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
       return true;
     });
   })();
+
+  // Pide al motor las horas con mesa cada vez que cambian el día o las personas. Si tarda más de
+  // 4 s o falla, se ofrecen las horas de siempre (el servidor vuelve a comprobarlo al reservar).
+  useEffect(() => {
+    if (!selectedDate) return;
+    let vigente = true;
+    setHorasMotor(undefined);
+    const tope = setTimeout(() => { if (vigente) setHorasMotor((h) => (h === undefined ? null : h)); }, 4000);
+    getHorasConMesa(selectedDate, personas)
+      .then((h) => { if (vigente) setHorasMotor(h); })
+      .catch(() => { if (vigente) setHorasMotor(null); })
+      .finally(() => clearTimeout(tope));
+    return () => { vigente = false; clearTimeout(tope); };
+  }, [selectedDate, personas]);
+
+  // Si la hora elegida deja de tener mesa (otro grupo, otro número de personas), se quita.
+  useEffect(() => {
+    if (selectedTime && Array.isArray(horasMotor) && !horasMotor.includes(selectedTime)) {
+      setSelectedTime(null);
+      setValue("hora", "" as ReservaInput["hora"]);
+    }
+  }, [horasMotor, selectedTime, setValue]);
 
   useEffect(() => {
     if (selectedDate && timeSlotsRef.current) {
@@ -492,8 +520,10 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
                   {formatDateShort(selectedDate, locale)}
                 </span>
               </p>
-              {availableSlots.length === 0 ? (
-                <p className="cdm-note">{t("no_slots")}</p>
+              {horasMotor === undefined ? (
+                <p className="cdm-note" aria-live="polite">{t("buscando_mesa")}</p>
+              ) : availableSlots.length === 0 ? (
+                <p className="cdm-note">{Array.isArray(horasMotor) ? t("sin_mesa_dia", { personas }) : t("no_slots")}</p>
               ) : (
                 <div className="cdm-slots" role="group" aria-labelledby="horas-lab">
                   {availableSlots.map((slot) => (

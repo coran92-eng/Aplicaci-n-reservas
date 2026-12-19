@@ -23,6 +23,8 @@
     "midnight_note": "Las horas entre 00:00 y 00:45 corresponden a la madrugada del día seleccionado.",
     "select_date_first": "Selecciona primero una fecha",
     "no_slots": "No hay franjas disponibles para esta fecha",
+    "buscando_mesa": "Buscando mesa…",
+    "sin_mesa_dia": "Para {personas, plural, one {# persona} other {# personas}} no queda mesa este día. Prueba otro día o escríbenos por WhatsApp.",
     "continuar": "Continuar",
     "volver": "Volver a disponibilidad",
     "paso_datos": "Tus datos",

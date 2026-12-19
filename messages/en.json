@@ -23,6 +23,8 @@
     "midnight_note": "Times between 00:00 and 00:45 are in the early hours of the selected day.",
     "select_date_first": "Please select a date first",
     "no_slots": "No available time slots for this date",
+    "buscando_mesa": "Finding a table…",
+    "sin_mesa_dia": "No table left for {personas, plural, one {# person} other {# people}} on this day. Try another day or message us on WhatsApp.",
     "continuar": "Continue",
     "volver": "Back to availability",
     "paso_datos": "Your details",

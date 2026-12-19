@@ -23,6 +23,8 @@
     "midnight_note": "Les hores entre 00:00 i 00:45 corresponen a la matinada del dia seleccionat.",
     "select_date_first": "Selecciona primer una data",
     "no_slots": "No hi ha franges disponibles per a aquesta data",
+    "buscando_mesa": "Buscant taula…",
+    "sin_mesa_dia": "Per a {personas, plural, one {# persona} other {# persones}} no queda taula aquest dia. Prova un altre dia o escriu-nos per WhatsApp.",
     "continuar": "Continuar",
     "volver": "Tornar a disponibilitat",
     "paso_datos": "Les teves dades",

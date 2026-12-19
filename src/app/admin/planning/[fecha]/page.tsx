@@ -1,0 +1,79 @@
+import { notFound } from "next/navigation";
+import { requireAdmin } from "@/lib/require-admin";
+import { generateTimeSlots, todayBarcelona } from "@/lib/utils";
+import { planDia } from "@/lib/motor-db";
+import { horasConMesa, nombreOpcion, MESAS_ARRIBA, MESAS_BAJA } from "@/lib/motor";
+import { AutoRefresh } from "@/components/admin/AutoRefresh";
+import { PlanningBoard, type PlanningData } from "@/components/admin/PlanningBoard";
+
+export const dynamic = "force-dynamic";
+
+/** "19:00, 19:15, 19:30, 20:00" → "19:00–19:30 · 20:00" (franjas de 15 min seguidas, juntas). */
+function tramos(horas: string[]): string[] {
+  const todas = generateTimeSlots();
+  const idx = horas.map((h) => todas.indexOf(h)).filter((i) => i >= 0).sort((a, b) => a - b);
+  const out: string[] = [];
+  let ini = -1;
+  let prev = -2;
+  for (const i of idx) {
+    if (i !== prev + 1) {
+      if (ini >= 0) out.push(ini === prev ? todas[ini] : `${todas[ini]}–${todas[prev]}`);
+      ini = i;
+    }
+    prev = i;
+  }
+  if (ini >= 0) out.push(ini === prev ? todas[ini] : `${todas[ini]}–${todas[prev]}`);
+  return out;
+}
+
+export default async function PlanningPage({ params: { fecha } }: { params: { fecha: string } }) {
+  await requireAdmin();
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) notFound();
+
+  const dia = await planDia(fecha);
+  const { resultado } = dia;
+  const slots = generateTimeSlots();
+
+  // Horas sin mesa para grupos típicos (lo que la web ya no ofrece)
+  const sinMesa = [2, 4, 6].map((p) => {
+    const con = new Set(horasConMesa(dia.reservas, slots, p, dia.opciones, dia.cfg.duraciones));
+    return { personas: p, tramos: tramos(slots.filter((s) => !con.has(s))) };
+  });
+
+  const data: PlanningData = {
+    fecha,
+    hoy: todayBarcelona(),
+    arriba: dia.arriba,
+    bloqueoActivo: dia.cfg.bloqueoActivo,
+    duraciones: dia.cfg.duraciones,
+    mesas: dia.arriba ? [...MESAS_BAJA, ...MESAS_ARRIBA] : MESAS_BAJA,
+    opciones: dia.opciones.map((o) => ({ id: o.id, nombre: nombreOpcion(o), mesas: o.mesas, max: o.max, zona: o.zona })),
+    reservas: dia.reservas.map((r) => {
+      const op = resultado.asignacion.get(r.id) ?? null;
+      return {
+        id: r.id,
+        tipo: r.tipo,
+        fuente: r.fuente,
+        nombre: r.nombre,
+        hora: r.hora,
+        inicio: r.inicio,
+        duracion: r.duracion,
+        personas: r.personas,
+        estado: r.estado,
+        notas: r.notas,
+        telefono: r.telefono,
+        fijada: Boolean(r.fijada && r.fijada.length),
+        opcion: op ? { id: op.id, nombre: nombreOpcion(op), mesas: op.mesas } : null,
+      };
+    }),
+    sinMesa,
+    slots,
+  };
+
+  return (
+    <>
+      <AutoRefresh intervalMs={120000} />
+      <PlanningBoard data={data} />
+    </>
+  );
+}
