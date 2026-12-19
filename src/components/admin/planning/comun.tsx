@@ -10,7 +10,7 @@ export const FUENTE: Record<PlanningReserva["fuente"], string> = {
   walkin: "Sin reserva",
   telefono: "Teléfono",
   whatsapp: "WhatsApp",
-  otra: "Otra",
+  otra: "En el bar", // las apuntadas desde «¿Dónde siento a…?»
 };
 
 export function etiquetaMesa(m: string) {

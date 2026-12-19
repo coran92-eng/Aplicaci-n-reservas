@@ -161,7 +161,7 @@ export function VistaAhora({
                           {r.opcion ? r.opcion.nombre : "Sin mesa"}
                         </span>
                         <span className={`block truncate font-bold text-cdm-tinta ${t.nombre}`}>
-                          {r.fuente === "walkin" ? "Sin reserva" : r.nombre}
+                          {r.fuente === "walkin" ? r.nombre.replace(/ · mesa .*$/, "") : r.nombre}
                         </span>
                         <span className={`block text-cdm-tinta ${t.linea}`}>
                           <span className="font-bold">{r.personas} p</span> · lleva {duracionTexto(lleva)} · mesa hasta las{" "}

@@ -4,11 +4,13 @@ import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
 import { createServiceClient } from "@/lib/supabase/server";
 import { requireAdmin, requireSala } from "@/lib/require-admin";
-import { fechaServicioBarcelona, minutosServicioAhora, nowBarcelona, todayBarcelona } from "@/lib/utils";
-import { cargarDia, fijarMesaAlLlegar, horasConMesaDia, leerConfigMotor } from "@/lib/motor-db";
+import { fechaServicioBarcelona, generateTimeSlots, minutosServicioAhora, nowBarcelona, todayBarcelona } from "@/lib/utils";
+import { cargarDia, fijarMesaAlLlegar, horasConMesaDia, leerConfigMotor, type DiaMotor } from "@/lib/motor-db";
 import {
   asignar,
+  cabe,
   dondeSentar,
+  type Resultado,
   duracionPorHora,
   hhmm,
   minutos,
@@ -272,10 +274,23 @@ export async function buscarDondeSentar(
   fecha: string,
   personas: number,
   hora?: string,
-): Promise<{ ok: true; hora: string; sitios: SitioLibre[] } | { ok: false; error: string }> {
+): Promise<
+  | {
+      ok: true;
+      hora: string;
+      /** Mesas libres a esa hora tal como está colocado el día (para sentar ya) */
+      sitios: SitioLibre[];
+      /** Si cabe una reserva a esa hora, aunque haya que recolocar las que aún no han llegado */
+      cabe: boolean;
+      /** Sin sitio: las horas más cercanas en las que sí cabe (buscando «ahora», solo las que vienen) */
+      alternativas: string[];
+    }
+  | { ok: false; error: string }
+> {
   await requireSala();
   if (!FECHA_RE.test(fecha) || !personasValidas(personas)) return { ok: false, error: "datos" };
-  let h = hora && HORA_RE.test(hora) ? hora : null;
+  const esAhora = !(hora && HORA_RE.test(hora));
+  let h = esAhora ? null : hora!;
   if (!h) {
     const n = nowBarcelona();
     const m = n.getHours() * 60 + n.getMinutes();
@@ -293,7 +308,26 @@ export async function buscarDondeSentar(
     libreHasta: d.libreHasta === null ? null : hhmm(d.libreHasta),
     completo: d.libreHasta === null || d.libreHasta - ahora >= duracion,
   }));
-  return { ok: true, hora: h, sitios };
+  const cabeAqui = cabe(dia.reservas, { id: "__nueva__", inicio: ahora, duracion, personas }, dia.opciones, base);
+  const hayHueco = esAhora ? sitios.length > 0 : cabeAqui;
+  const alternativas = hayHueco ? [] : horasCercanasConMesa(dia, personas, ahora, esAhora, base);
+  return { ok: true, hora: h, sitios, cabe: cabeAqui, alternativas };
+}
+
+/** Hasta 4 horas cercanas en las que cabe el grupo (de las 16 más próximas), en orden de reloj. */
+function horasCercanasConMesa(dia: DiaMotor, personas: number, desde: number, soloDespues: boolean, base: Resultado): string[] {
+  const candidatas = generateTimeSlots()
+    .map((s) => ({ s, m: minutos(s) }))
+    .filter(({ m }) => (soloDespues ? m > desde : m !== desde))
+    .sort((a, b) => Math.abs(a.m - desde) - Math.abs(b.m - desde) || a.m - b.m)
+    .slice(0, 16);
+  const buenas: { s: string; m: number }[] = [];
+  for (const c of candidatas) {
+    const nueva = { id: "__nueva__", inicio: c.m, duracion: duracionPorHora(c.s, dia.cfg.duraciones), personas };
+    if (cabe(dia.reservas, nueva, dia.opciones, base)) buenas.push(c);
+    if (buenas.length >= 4) break;
+  }
+  return buenas.sort((a, b) => a.m - b.m).map((c) => c.s);
 }
 
 /** Sienta a un grupo sin reserva en esas mesas: queda apuntado como «sin reserva» y llegado. */
@@ -302,7 +336,8 @@ export async function sentarSinReserva(input: {
   hora: string;
   personas: number;
   mesas: string[];
-}): Promise<{ ok: boolean; error?: string }> {
+  nombre?: string;
+}): Promise<{ ok: boolean; id?: string; error?: string }> {
   await requireSala();
   if (!FECHA_RE.test(input.fecha) || !HORA_RE.test(input.hora) || !personasValidas(input.personas)) {
     return { ok: false, error: "datos" };
@@ -311,13 +346,15 @@ export async function sentarSinReserva(input: {
   const sc = createServiceClient();
   const id = randomUUID();
   const [y, mo, d] = input.fecha.split("-").map(Number);
+  const nombre = limpiaTexto(input.nombre, 80);
   const fila = {
     id,
     cancel_token: randomUUID(),
     cancel_token_expires_at: new Date(Date.UTC(y, mo - 1, d + 7)).toISOString(),
-    nombre: "Sin reserva",
-    apellido: `· mesa ${input.mesas.join("+")}`,
+    nombre: nombre ?? "Sin reserva",
+    apellido: nombre ? "· sin reserva" : `· mesa ${input.mesas.join("+")}`,
     telefono: "",
+    // Dirección interna inventada: así se reconocen los «sin reserva» (y nunca se les escribe)
     email: `walkin-${id}@internal.local`,
     fecha: input.fecha,
     hora: input.hora + ":00",
@@ -328,6 +365,100 @@ export async function sentarSinReserva(input: {
   };
   const { error } = await sc.from("reservas").insert(fila);
   if (error) return { ok: false, error: error.message };
+  refrescar();
+  return { ok: true, id };
+}
+
+/**
+ * Apunta desde «¿Dónde siento a…?» una reserva para más tarde (o para otro día), sin mesa fija:
+ * el motor le da la que mejor encaja, como a las de la web. Se comprueba otra vez que cabe.
+ */
+export async function apuntarReservaRapida(input: {
+  fecha: string;
+  hora: string;
+  personas: number;
+  nombre?: string;
+  telefono?: string;
+}): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+  await requireSala();
+  if (!FECHA_RE.test(input.fecha) || !HORA_RE.test(input.hora) || !personasValidas(input.personas)) {
+    return { ok: false, error: "datos" };
+  }
+  const dia = await cargarDia(input.fecha);
+  const nueva = {
+    id: "__nueva__",
+    inicio: minutos(input.hora),
+    duracion: duracionPorHora(input.hora, dia.cfg.duraciones),
+    personas: input.personas,
+  };
+  if (!cabe(dia.reservas, nueva, dia.opciones)) return { ok: false, error: "no_cabe" };
+  const id = randomUUID();
+  const { error } = await createServiceClient()
+    .from("reservas_externas")
+    .insert({
+      id,
+      fuente: "otra",
+      fecha: input.fecha,
+      hora: input.hora + ":00",
+      personas: input.personas,
+      nombre: limpiaTexto(input.nombre, 80) ?? "Sin nombre",
+      telefono: limpiaTexto(input.telefono, 40),
+      estado: "confirmada",
+    });
+  if (error) return { ok: false, error: error.message };
+  refrescar();
+  return { ok: true, id };
+}
+
+/** Pone nombre a un «sin reserva» recién sentado (o a una reserva apuntada desde «¿Dónde siento a…?»). */
+export async function nombrarApunte(input: {
+  tipo: "app" | "externa";
+  id: string;
+  nombre: string;
+}): Promise<{ ok: boolean; error?: string }> {
+  await requireSala();
+  const nombre = limpiaTexto(input.nombre, 80);
+  if (!UUID_RE.test(input.id) || !nombre) return { ok: false, error: "datos" };
+  const sc = createServiceClient();
+  const q =
+    input.tipo === "app"
+      ? sc.from("reservas").update({ nombre, apellido: "· sin reserva" }).eq("id", input.id).like("email", "walkin-%@internal.local")
+      : sc.from("reservas_externas").update({ nombre, updated_at: new Date().toISOString() }).eq("id", input.id);
+  const { data, error } = await q.select("id");
+  if (error) return { ok: false, error: error.message };
+  if (!data || data.length === 0) return { ok: false, error: "no_existe" };
+  refrescar();
+  return { ok: true };
+}
+
+/**
+ * Deshace un toque de «¿Dónde siento a…?» (mesa o reserva equivocada): la deja cancelada.
+ * Solo lo recién apuntado desde ahí, y durante 15 minutos; después, desde la ficha.
+ */
+export async function deshacerApunte(input: { tipo: "app" | "externa"; id: string }): Promise<{ ok: boolean; error?: string }> {
+  await requireSala();
+  if (!UUID_RE.test(input.id)) return { ok: false, error: "datos" };
+  const desde = new Date(Date.now() - 15 * 60 * 1000).toISOString();
+  const sc = createServiceClient();
+  const q =
+    input.tipo === "app"
+      ? sc
+          .from("reservas")
+          .update({ estado: "cancelada" })
+          .eq("id", input.id)
+          .eq("estado", "llegado")
+          .like("email", "walkin-%@internal.local")
+          .gte("created_at", desde)
+      : sc
+          .from("reservas_externas")
+          .update({ estado: "cancelada", updated_at: new Date().toISOString() })
+          .eq("id", input.id)
+          .eq("estado", "confirmada")
+          .is("externo_id", null)
+          .gte("created_at", desde);
+  const { data, error } = await q.select("id");
+  if (error) return { ok: false, error: error.message };
+  if (!data || data.length === 0) return { ok: false, error: "tarde" };
   refrescar();
   return { ok: true };
 }
