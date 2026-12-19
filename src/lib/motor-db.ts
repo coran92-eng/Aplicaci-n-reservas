@@ -38,13 +38,23 @@ export interface ConfigMotor {
   duraciones: Duraciones;
   /** Si la reserva online respeta el motor (se puede apagar en Ajustes si algo fallara) */
   bloqueoActivo: boolean;
-  /** Días con la planta de arriba abierta (YYYY-MM-DD) */
+  /** Días con la planta de arriba abierta (YYYY-MM-DD). Ya no se usa: arriba está siempre abierta */
   arribaFechas: string[];
+  /** A partir de aquí (más personas) es grupo grande: pendiente de validar y mesas a mano (Ajustes) */
+  limiteGrupo: number;
+}
+
+/** Grupo grande: va aparte, lo valida Coran y las mesas se ponen a mano (el motor no lo coloca solo). */
+export function esGrupoGrande(personas: number, cfg: ConfigMotor): boolean {
+  return personas > cfg.limiteGrupo;
 }
 
 export interface DiaMotor {
   fecha: string;
+  /** Las que coloca el motor (incluye grupos grandes que ya tienen mesas puestas a mano) */
   reservas: ReservaPlan[];
+  /** Grupos grandes sin mesas puestas: van aparte, no los coloca el motor ni ocupan sitio hasta ponerles mesas */
+  grandes: ReservaPlan[];
   cfg: ConfigMotor;
   arriba: boolean;
   opciones: Opcion[];
@@ -68,6 +78,7 @@ export async function leerConfigMotor(sc: Supa): Promise<ConfigMotor> {
       noche: num(c.duracion_noche_min, d.noche),
     },
     bloqueoActivo: c.motor_bloqueo_activo === undefined ? true : c.motor_bloqueo_activo !== false,
+    limiteGrupo: typeof c.limite_grupo_online === "number" && c.limite_grupo_online > 0 ? c.limite_grupo_online : 11,
     arribaFechas: Array.isArray(c.planta_arriba_fechas)
       ? (c.planta_arriba_fechas as unknown[]).filter((x): x is string => typeof x === "string")
       : [],
@@ -170,8 +181,11 @@ export async function cargarDia(fecha: string, opts: { excluirId?: string; sc?: 
     });
   }
   reservas.sort((a, b) => a.inicio - b.inicio || a.nombre.localeCompare(b.nombre));
-  const arriba = cfg.arribaFechas.includes(fecha);
-  return { fecha, reservas, cfg, arriba, opciones: opcionesSala(arriba) };
+  const grandes = reservas.filter((r) => esGrupoGrande(r.personas, cfg) && !(r.fijada && r.fijada.length));
+  const colocables = reservas.filter((r) => !grandes.includes(r));
+  // La planta de arriba está siempre abierta: el motor la usa cuando la planta baja está llena
+  // o el grupo no cabe abajo (ver coste en motor.ts). planta_arriba_fechas ya no se usa.
+  return { fecha, reservas: colocables, grandes, cfg, arriba: true, opciones: opcionesSala(true) };
 }
 
 export async function planDia(fecha: string): Promise<DiaMotor & { resultado: Resultado }> {
@@ -186,12 +200,12 @@ export function maxPersonasMotor(opciones: Opcion[]): number {
 
 /**
  * Horas de la reserva online en las que cabe un grupo. null = el motor no se aplica
- * (apagado, grupo más grande que cualquier mesa, o error al leer): se sigue como antes.
+ * (apagado, grupo grande —va como solicitud—, más grande que cualquier mesa, o error al leer): se sigue como antes.
  */
 export async function horasConMesaDia(fecha: string, personas: number, horas?: string[]): Promise<string[] | null> {
   try {
     const dia = await cargarDia(fecha);
-    if (!dia.cfg.bloqueoActivo || personas > maxPersonasMotor(dia.opciones)) return null;
+    if (!dia.cfg.bloqueoActivo || esGrupoGrande(personas, dia.cfg) || personas > maxPersonasMotor(dia.opciones)) return null;
     return horasConMesa(dia.reservas, horas ?? generateTimeSlots(), personas, dia.opciones, dia.cfg.duraciones);
   } catch (err) {
     console.error("[MOTOR] No se pudieron calcular las horas con mesa:", err);
@@ -208,7 +222,7 @@ export async function cabeReserva(
 ): Promise<boolean | null> {
   try {
     const dia = await cargarDia(fecha, { excluirId });
-    if (!dia.cfg.bloqueoActivo || personas > maxPersonasMotor(dia.opciones)) return null;
+    if (!dia.cfg.bloqueoActivo || esGrupoGrande(personas, dia.cfg) || personas > maxPersonasMotor(dia.opciones)) return null;
     const h = hora.slice(0, 5);
     return cabe(
       dia.reservas,

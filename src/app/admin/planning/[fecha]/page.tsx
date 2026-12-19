@@ -1,10 +1,10 @@
 import { notFound } from "next/navigation";
 import { requireAdmin } from "@/lib/require-admin";
 import { generateTimeSlots, todayBarcelona } from "@/lib/utils";
-import { planDia } from "@/lib/motor-db";
+import { planDia, esGrupoGrande, type ReservaPlan } from "@/lib/motor-db";
 import { horasConMesa, nombreOpcion, MESAS_ARRIBA, MESAS_BAJA } from "@/lib/motor";
 import { AutoRefresh } from "@/components/admin/AutoRefresh";
-import { PlanningBoard, type PlanningData } from "@/components/admin/PlanningBoard";
+import { PlanningBoard, type PlanningData, type PlanningReserva } from "@/components/admin/PlanningBoard";
 
 export const dynamic = "force-dynamic";
 
@@ -24,6 +24,25 @@ function tramos(horas: string[]): string[] {
   }
   if (ini >= 0) out.push(ini === prev ? todas[ini] : `${todas[ini]}–${todas[prev]}`);
   return out;
+}
+
+function aPlanning(r: ReservaPlan, opcion: PlanningReserva["opcion"], grande: boolean): PlanningReserva {
+  return {
+    id: r.id,
+    tipo: r.tipo,
+    fuente: r.fuente,
+    nombre: r.nombre,
+    hora: r.hora,
+    inicio: r.inicio,
+    duracion: r.duracion,
+    personas: r.personas,
+    estado: r.estado,
+    notas: r.notas,
+    telefono: r.telefono,
+    fijada: Boolean(r.fijada && r.fijada.length),
+    grande,
+    opcion,
+  };
 }
 
 export default async function PlanningPage({ params: { fecha } }: { params: { fecha: string } }) {
@@ -46,26 +65,16 @@ export default async function PlanningPage({ params: { fecha } }: { params: { fe
     arriba: dia.arriba,
     bloqueoActivo: dia.cfg.bloqueoActivo,
     duraciones: dia.cfg.duraciones,
-    mesas: dia.arriba ? [...MESAS_BAJA, ...MESAS_ARRIBA] : MESAS_BAJA,
+    // Las dos plantas siempre a la vista (arriba se usa cuando abajo no hay sitio)
+    mesas: [...MESAS_BAJA, ...MESAS_ARRIBA],
     opciones: dia.opciones.map((o) => ({ id: o.id, nombre: nombreOpcion(o), mesas: o.mesas, max: o.max, zona: o.zona })),
     reservas: dia.reservas.map((r) => {
       const op = resultado.asignacion.get(r.id) ?? null;
-      return {
-        id: r.id,
-        tipo: r.tipo,
-        fuente: r.fuente,
-        nombre: r.nombre,
-        hora: r.hora,
-        inicio: r.inicio,
-        duracion: r.duracion,
-        personas: r.personas,
-        estado: r.estado,
-        notas: r.notas,
-        telefono: r.telefono,
-        fijada: Boolean(r.fijada && r.fijada.length),
-        opcion: op ? { id: op.id, nombre: nombreOpcion(op), mesas: op.mesas } : null,
-      };
+      return aPlanning(r, op ? { id: op.id, nombre: nombreOpcion(op), mesas: op.mesas } : null, esGrupoGrande(r.personas, dia.cfg));
     }),
+    // Grupos grandes sin mesas puestas: van aparte y se asignan a mano
+    grandes: dia.grandes.map((r) => aPlanning(r, null, true)),
+    limiteGrupo: dia.cfg.limiteGrupo,
     sinMesa,
     slots,
   };
