@@ -41,6 +41,10 @@ function aPlanning(r: ReservaPlan, opcion: PlanningReserva["opcion"], grande: bo
     telefono: r.telefono,
     fijada: Boolean(r.fijada && r.fijada.length),
     grande,
+    menu: r.menu,
+    pago: r.pago,
+    senal: r.senal,
+    notasInternas: r.notasInternas,
     opcion,
   };
 }

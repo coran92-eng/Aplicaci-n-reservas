@@ -10,6 +10,7 @@ import {
   cambiarEstadoExterna,
   crearReservaExterna,
   fijarMesas,
+  guardarDetalles,
   sentarSinReserva,
   type SitioLibre,
 } from "@/actions/motor";
@@ -19,7 +20,7 @@ import {
 export interface PlanningReserva {
   id: string;
   tipo: "app" | "externa";
-  fuente: "app" | "thefork" | "walkin" | "telefono" | "otra";
+  fuente: "app" | "thefork" | "walkin" | "telefono" | "whatsapp" | "otra";
   nombre: string;
   hora: string;
   inicio: number;
@@ -31,6 +32,14 @@ export interface PlanningReserva {
   fijada: boolean;
   /** Grupo grande: va aparte, se valida y las mesas se ponen a mano */
   grande: boolean;
+  /** Menú (p. ej. «Menú Navidad con bebida») */
+  menu: string | null;
+  /** Señal: sin_senal | pendiente | pagado */
+  pago: "sin_senal" | "pendiente" | "pagado" | null;
+  /** Importe de la señal en € */
+  senal: number | null;
+  /** Notas del bar (reservas de la web) */
+  notasInternas: string | null;
   opcion: { id: string; nombre: string; mesas: string[] } | null;
 }
 
@@ -100,13 +109,33 @@ const FUENTE: Record<PlanningReserva["fuente"], string> = {
   thefork: "TheFork",
   walkin: "Sin reserva",
   telefono: "Teléfono",
+  whatsapp: "WhatsApp",
   otra: "Otra",
 };
+
+// Menú corto para la barra: «Menú Navidad con bebida» → «Navidad con bebida»
+function menuCorto(menu: string) {
+  const m = menu.replace(/^men[uú]\s+/i, "").trim();
+  return m.length > 24 ? m.slice(0, 23) + "…" : m;
+}
+
+// Las notas del bar pueden llevar avisos del sistema ([EMAIL_PENDIENTE]…): en la barra no se enseñan
+function sinAvisos(t: string | null) {
+  return (t ?? "").split("\n").filter((l) => !/^\[EMAIL_[A-Z]+\]/.test(l.trim())).join(" ").trim() || null;
+}
+
+// 19.2 → «19,20»; 24 → «24»
+function eur(n: number) {
+  return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(".", ",");
+}
+
+const MENUS_SUGERIDOS = ["Carta", "Menú Navidad", "Menú Navidad con bebida", "Menú infantil", "Menú vegetariano"];
 
 function colorBarra(r: PlanningReserva) {
   if (r.estado === "pendiente_aprobacion") return "bg-amber-100 border-amber-400 text-amber-900";
   if (r.estado === "llegado") return "bg-gray-200 border-gray-400 text-gray-800";
   if (r.fuente === "thefork") return "bg-orange-100 border-orange-400 text-orange-900";
+  if (r.fuente === "whatsapp") return "bg-sky-100 border-sky-500 text-sky-900";
   if (r.fuente === "walkin") return "bg-slate-100 border-slate-400 text-slate-800";
   return "bg-emerald-100 border-emerald-500 text-emerald-900";
 }
@@ -239,7 +268,7 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
         ))}
         <span className="flex-1" />
         <button type="button" className={BTN} onClick={() => setVerAlta((v) => !v)}>
-          <Plus className="h-4 w-4 mr-1" /> Reserva de TheFork
+          <Plus className="h-4 w-4 mr-1" /> Apuntar reserva
         </button>
       </div>
 
@@ -298,19 +327,43 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
                     {barras.map((r) => {
                       const left = (Math.max(r.inicio, ini) - ini) * PX_MIN;
                       const right = (Math.min(r.inicio + r.duracion, fin) - ini) * PX_MIN;
+                      const w = Math.max(right - left - 2, 24);
+                      const corta = w < 190;
+                      const notasTxt = [r.notas, sinAvisos(r.notasInternas)].filter(Boolean).join(" / ");
+                      const linea2 = [
+                        `${r.personas}p`,
+                        r.opcion && r.opcion.mesas.length > 1 ? r.opcion.mesas.join("+") : null,
+                        r.menu ? menuCorto(r.menu) : null,
+                        notasTxt ? `📝 ${notasTxt}` : null,
+                        r.fuente === "thefork" || r.fuente === "whatsapp" || r.fuente === "telefono" ? FUENTE[r.fuente] : null,
+                      ].filter(Boolean).join(" · ");
                       return (
                         <button
                           key={r.id}
                           onClick={() => setSel(r)}
                           className={`absolute top-1 bottom-1 rounded-md border px-2 text-left text-xs leading-tight overflow-hidden ${colorBarra(r)}`}
-                          style={{ left: left + 1, width: Math.max(right - left - 2, 24) }}
-                          title={`${r.hora} · ${r.nombre} · ${r.personas}p`}
+                          style={{ left: left + 1, width: w }}
+                          title={[
+                            `${r.hora} · ${r.nombre} · ${r.personas}p`,
+                            r.menu,
+                            r.pago === "pendiente" ? `Señal sin pagar${r.senal != null ? ` (${eur(r.senal)} €)` : ""}` : r.pago === "pagado" ? `Señal pagada${r.senal != null ? ` (${eur(r.senal)} €)` : ""}` : null,
+                            notasTxt || null,
+                          ].filter(Boolean).join(" · ")}
                         >
-                          <span className="font-semibold">{r.hora}</span> {r.nombre}
-                          <br />
-                          {r.personas}p{r.opcion && r.opcion.mesas.length > 1 ? ` · ${r.opcion.mesas.join("+")}` : ""}
-                          {r.fuente === "thefork" ? " · TheFork" : ""}
-                          {r.fijada ? " · 📌" : ""}
+                          <span className="flex items-center gap-1 mt-0.5">
+                            <span className="min-w-0 truncate"><span className="font-semibold">{r.hora}</span> {r.nombre}</span>
+                            <span className="flex-1" />
+                            {r.fijada && <span className="shrink-0">📌</span>}
+                            {r.pago === "pendiente" && (
+                              <span className="shrink-0 rounded bg-red-100 px-1 font-semibold text-red-700">
+                                {corta ? "💶" : `💶 ${r.senal != null ? `${eur(r.senal)} € ` : ""}sin pagar`}
+                              </span>
+                            )}
+                            {r.pago === "pagado" && (
+                              <span className="shrink-0 rounded bg-white/70 px-1 font-semibold text-emerald-800">{corta ? "✓" : "✓ pagado"}</span>
+                            )}
+                          </span>
+                          <span className="block truncate">{linea2}</span>
                         </button>
                       );
                     })}
@@ -343,6 +396,10 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
         <span className="inline-block w-3 h-3 rounded bg-orange-100 border border-orange-400 align-middle mx-1 ml-3" /> TheFork
         <span className="inline-block w-3 h-3 rounded bg-amber-100 border border-amber-400 align-middle mx-1 ml-3" /> Pendiente
         <span className="inline-block w-3 h-3 rounded bg-gray-200 border border-gray-400 align-middle mx-1 ml-3" /> Ha llegado
+        <span className="inline-block w-3 h-3 rounded bg-sky-100 border border-sky-500 align-middle mx-1 ml-3" /> WhatsApp
+        <span className="ml-3">💶 señal sin pagar</span>
+        <span className="ml-3">✓ señal pagada</span>
+        <span className="ml-3">📝 peculiaridades</span>
         <span className="ml-3">📌 mesa puesta a mano</span>
       </p>
 
@@ -354,6 +411,7 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
           onClose={() => setSel(null)}
           onFijar={(mesas) => hacer(() => fijarMesas({ tipo: sel.tipo, id: sel.id, mesas }), () => setSel(null))}
           onEstadoExterna={(estado) => hacer(() => cambiarEstadoExterna(sel.id, estado), () => setSel(null))}
+          onGuardarDetalles={(d) => hacer(() => guardarDetalles({ tipo: sel.tipo, id: sel.id, ...d }), () => setSel(null))}
         />
       )}
     </div>
@@ -445,35 +503,54 @@ function AltaExterna({ data, onDone }: { data: PlanningData; onDone: () => void 
   const [nombre, setNombre] = useState("");
   const [telefono, setTelefono] = useState("");
   const [notas, setNotas] = useState("");
-  const [fuente, setFuente] = useState<"thefork" | "telefono">("thefork");
+  const [fuente, setFuente] = useState<"thefork" | "telefono" | "whatsapp">("whatsapp");
+  const [menu, setMenu] = useState("");
+  const [pago, setPago] = useState<"" | "sin_senal" | "pendiente" | "pagado">("");
+  const [senal, setSenal] = useState("");
   const [guardando, setGuardando] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   async function guardar() {
     if (!nombre.trim()) { setErr("Pon el nombre."); return; }
+    const senalNum = senal.trim() === "" ? null : Number(senal.replace(",", "."));
+    if (senalNum !== null && (!Number.isFinite(senalNum) || senalNum < 0)) { setErr("La señal tiene que ser un importe en euros."); return; }
     setGuardando(true);
     setErr(null);
-    const r = await crearReservaExterna({ fecha: data.fecha, hora, personas, nombre, telefono, notas, fuente });
+    const r = await crearReservaExterna({
+      fecha: data.fecha, hora, personas, nombre, telefono, notas, fuente,
+      menu, pago: pago || null, senal: senalNum,
+    });
     setGuardando(false);
     if (r.ok) onDone();
     else setErr(`No se pudo guardar (${r.error}).`);
   }
 
+  const CAMPO = "rounded-lg border border-gray-200 px-2 py-2 text-sm";
   return (
     <div className="mb-3 rounded-xl border border-orange-200 bg-orange-50/50 p-3">
       <p className="font-semibold mb-2">Añadir reserva que no entró por la web</p>
       <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
-        <select value={fuente} onChange={(e) => setFuente(e.target.value as "thefork" | "telefono")} className="rounded-lg border border-gray-200 px-2 py-2 text-sm">
+        <select value={fuente} onChange={(e) => setFuente(e.target.value as "thefork" | "telefono" | "whatsapp")} className={CAMPO} aria-label="Canal">
+          <option value="whatsapp">WhatsApp</option>
           <option value="thefork">TheFork</option>
           <option value="telefono">Teléfono</option>
         </select>
-        <select value={hora} onChange={(e) => setHora(e.target.value)} className="rounded-lg border border-gray-200 px-2 py-2 text-sm">
+        <select value={hora} onChange={(e) => setHora(e.target.value)} className={CAMPO} aria-label="Hora">
           {data.slots.map((s) => <option key={s} value={s}>{s}</option>)}
         </select>
-        <input type="number" min={1} max={60} value={personas} onChange={(e) => setPersonas(Number(e.target.value) || 1)} className="rounded-lg border border-gray-200 px-2 py-2 text-sm" aria-label="Personas" />
-        <input placeholder="Nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} className="rounded-lg border border-gray-200 px-2 py-2 text-sm col-span-2 sm:col-span-1" />
-        <input placeholder="Teléfono (opcional)" value={telefono} onChange={(e) => setTelefono(e.target.value)} className="rounded-lg border border-gray-200 px-2 py-2 text-sm" />
-        <input placeholder="Notas (opcional)" value={notas} onChange={(e) => setNotas(e.target.value)} className="rounded-lg border border-gray-200 px-2 py-2 text-sm" />
+        <input type="number" min={1} max={60} value={personas} onChange={(e) => setPersonas(Number(e.target.value) || 1)} className={CAMPO} aria-label="Personas" />
+        <input placeholder="Nombre" value={nombre} onChange={(e) => setNombre(e.target.value)} className={`${CAMPO} col-span-2`} />
+        <input placeholder="Teléfono (opcional)" value={telefono} onChange={(e) => setTelefono(e.target.value)} className={`${CAMPO} col-span-2 sm:col-span-1`} />
+        <input placeholder="Menú (opcional)" list="menus-alta" value={menu} onChange={(e) => setMenu(e.target.value)} className={`${CAMPO} col-span-2`} />
+        <datalist id="menus-alta">{MENUS_SUGERIDOS.map((m) => <option key={m} value={m} />)}</datalist>
+        <select value={pago} onChange={(e) => setPago(e.target.value as "" | "sin_senal" | "pendiente" | "pagado")} className={`${CAMPO} col-span-2 sm:col-span-2`} aria-label="Pago">
+          <option value="">Pago: sin indicar</option>
+          <option value="sin_senal">Sin señal</option>
+          <option value="pendiente">Señal pendiente</option>
+          <option value="pagado">Pagado (comprobante recibido)</option>
+        </select>
+        <input placeholder="Señal €" inputMode="decimal" value={senal} onChange={(e) => setSenal(e.target.value.replace(",", ".").replace(/[^\d.]/g, ""))} className={CAMPO} aria-label="Señal en euros" />
+        <input placeholder="Peculiaridades: alergias, vegetarianos, trona, cumpleaños… (opcional)" value={notas} onChange={(e) => setNotas(e.target.value)} className={`${CAMPO} col-span-2 sm:col-span-6`} />
       </div>
       {err && <p className="mt-2 text-sm text-red-700">{err}</p>}
       <div className="mt-2 flex gap-2">
@@ -493,6 +570,7 @@ function Detalle({
   onClose,
   onFijar,
   onEstadoExterna,
+  onGuardarDetalles,
 }: {
   r: PlanningReserva;
   data: PlanningData;
@@ -500,6 +578,7 @@ function Detalle({
   onClose: () => void;
   onFijar: (mesas: string[] | null) => void;
   onEstadoExterna: (estado: "confirmada" | "cancelada" | "llegado" | "no_show") => void;
+  onGuardarDetalles: (d: { menu: string; pago: PlanningReserva["pago"]; senal: number | null; notas: string }) => void;
 }) {
   useEffect(() => {
     const k = (e: KeyboardEvent) => e.key === "Escape" && onClose();
@@ -526,6 +605,10 @@ function Detalle({
   const ocupadas = opciones.filter((o) => o.ocupa);
   const ninguna = opciones.length === 0; // grupo más grande que cualquier mesa: se juntan a mano
   const [manual, setManual] = useState<string[]>(r.opcion?.mesas ?? []);
+  const [menu, setMenu] = useState(r.menu ?? "");
+  const [pago, setPago] = useState<PlanningReserva["pago"]>(r.pago);
+  const [senal, setSenal] = useState(r.senal !== null ? String(r.senal) : "");
+  const [notasEd, setNotasEd] = useState((r.tipo === "app" ? r.notasInternas : r.notas) ?? "");
   const alternar = (m: string) => setManual((v) => (v.includes(m) ? v.filter((x) => x !== m) : [...v, m]));
   return (
     <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/30" onClick={onClose}>
@@ -538,9 +621,60 @@ function Detalle({
               {r.estado === "pendiente_aprobacion" ? " · pendiente" : r.estado === "llegado" ? " · ha llegado" : ""}
             </p>
             {r.telefono && <p className="text-sm text-gray-600">{r.telefono}</p>}
-            {r.notas && <p className="mt-1 text-sm text-gray-700">“{r.notas}”</p>}
+            {r.tipo === "app" && r.notas && <p className="mt-1 text-sm text-gray-700">Nota del cliente: “{r.notas}”</p>}
           </div>
           <button onClick={onClose} className="p-1 rounded hover:bg-gray-100" aria-label="Cerrar"><X className="h-5 w-5" /></button>
+        </div>
+
+        <div className="mt-3 rounded-xl border border-gray-200 p-3">
+          <p className="text-sm font-medium mb-2">Menú, pago y peculiaridades</p>
+          <div className="grid grid-cols-2 gap-2">
+            <input
+              list="menus-sugeridos"
+              placeholder="Menú (p. ej. Menú Navidad con bebida)"
+              value={menu}
+              onChange={(e) => setMenu(e.target.value)}
+              className="col-span-2 rounded-lg border border-gray-200 px-2 py-2 text-sm"
+            />
+            <datalist id="menus-sugeridos">
+              {MENUS_SUGERIDOS.map((m) => <option key={m} value={m} />)}
+            </datalist>
+            <select
+              value={pago ?? ""}
+              onChange={(e) => setPago((e.target.value || null) as PlanningReserva["pago"])}
+              className={`rounded-lg border px-2 py-2 text-sm ${pago === "pendiente" ? "border-red-300 bg-red-50 text-red-800" : pago === "pagado" ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-gray-200"}`}
+            >
+              <option value="">Pago: sin indicar</option>
+              <option value="sin_senal">Sin señal</option>
+              <option value="pendiente">Señal pendiente</option>
+              <option value="pagado">Pagado (comprobante recibido)</option>
+            </select>
+            <input
+              inputMode="decimal"
+              placeholder="Señal €"
+              value={senal}
+              onChange={(e) => setSenal(e.target.value.replace(",", ".").replace(/[^\d.]/g, ""))}
+              className="rounded-lg border border-gray-200 px-2 py-2 text-sm"
+            />
+            <textarea
+              placeholder="Peculiaridades: alergias, vegetarianos, trona, celebración…"
+              value={notasEd}
+              onChange={(e) => setNotasEd(e.target.value)}
+              rows={2}
+              className="col-span-2 rounded-lg border border-gray-200 px-2 py-2 text-sm"
+            />
+          </div>
+          <button
+            type="button"
+            className={`${BTN_MAIN} mt-2`}
+            disabled={pending}
+            onClick={() => {
+              const n = senal.trim() === "" ? null : Number(senal);
+              onGuardarDetalles({ menu, pago, senal: n !== null && Number.isFinite(n) ? n : null, notas: notasEd });
+            }}
+          >
+            Guardar menú y pago
+          </button>
         </div>
 
         <p className="mt-3 text-sm">
