@@ -128,7 +128,7 @@ export function PushNotificationToggle() {
 
   if (state === "loading") {
     return (
-      <span className={`${base} text-gray-400 opacity-40 cursor-wait`} aria-hidden="true">
+      <span className={`${base} text-cdm-crema/60 opacity-60 cursor-wait`} aria-hidden="true">
         <Bell className="h-5 w-5" />
       </span>
     );
@@ -137,7 +137,7 @@ export function PushNotificationToggle() {
   if (state === "denied") {
     return (
       <span
-        className={`${base} text-gray-400 opacity-60 cursor-not-allowed`}
+        className={`${base} text-cdm-crema/60 cursor-not-allowed`}
         title="Notificaciones bloqueadas en el navegador"
       >
         <BellOff className="h-5 w-5" />
@@ -152,7 +152,7 @@ export function PushNotificationToggle() {
         type="button"
         onClick={handleDisable}
         disabled={busy}
-        className={`${base} text-green-600 hover:text-green-700 disabled:opacity-50`}
+        className={`${base} text-cdm-cobreClaro hover:text-white disabled:opacity-50`}
         title="Push activo — toca para desactivar"
       >
         <Bell className="h-5 w-5" />
@@ -166,7 +166,7 @@ export function PushNotificationToggle() {
       type="button"
       onClick={handleEnable}
       disabled={busy}
-      className={`${base} text-gray-400 hover:text-gray-900 disabled:opacity-50`}
+      className={`${base} text-cdm-crema/80 hover:text-white disabled:opacity-50`}
       title="Activar notificaciones push"
     >
       <Bell className="h-5 w-5" />

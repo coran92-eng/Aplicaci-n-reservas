@@ -17,23 +17,21 @@ export function AdminShell({ children, rol = "admin" }: { children: React.ReactN
   // El login no lleva barra superior/inferior: sin sesión esos componentes
   // llaman a acciones protegidas y provocaban recargas en bucle.
   if (pathname === "/admin/login" || pathname === "/admin/sala") {
-    return <div className="min-h-screen bg-gray-50 text-gray-900">{children}</div>;
+    return <div className="min-h-screen bg-cdm-fondo text-cdm-tinta">{children}</div>;
   }
 
   return (
-    <div className="min-h-screen bg-gray-50 text-gray-900">
+    <div className="min-h-screen bg-cdm-fondo text-cdm-tinta">
       <ServiceWorkerRegistrar />
 
       {/* Top bar */}
       {/* En el móvil los botones de la derecha van solo con icono (el texto, para lectores de pantalla)
           para que quepan sin que el título se parta en varias líneas. */}
-      <header className="fixed top-0 left-0 right-0 z-40 h-14 bg-white border-b border-gray-100 flex items-center justify-between gap-2 px-4 sm:px-5 print:hidden">
-        <span className="min-w-0 truncate text-sm font-semibold text-gray-900">
+      <header className="fixed top-0 left-0 right-0 z-40 h-14 bg-cdm-verde text-cdm-crema flex items-center justify-between gap-2 px-4 sm:px-5 shadow-[0_1px_0_rgba(0,0,0,0.15)] print:hidden">
+        <span className="flex min-w-0 items-center gap-2 truncate text-base font-bold tracking-wide text-cdm-crema">
           Corte de Manga
-          <span className="hidden sm:inline">
-            {" "}
-            <span className="text-red-500">·</span>{" "}
-            <span className="font-normal text-gray-400">{sala ? "Sala" : "Admin"}</span>
+          <span className="hidden rounded-full border border-cdm-cobreClaro/60 px-2 py-0.5 text-xs font-bold text-cdm-cobreClaro sm:inline">
+            {sala ? "Sala" : "Admin"}
           </span>
         </span>
 
@@ -45,8 +43,8 @@ export function AdminShell({ children, rol = "admin" }: { children: React.ReactN
             aria-current={pathname.startsWith("/admin/grupos") ? "page" : undefined}
             className={
               pathname.startsWith("/admin/grupos")
-                ? "inline-flex h-11 items-center gap-1.5 rounded-full bg-gray-900 px-3 text-sm font-medium text-white"
-                : "inline-flex h-11 items-center gap-1.5 rounded-full px-3 text-sm font-medium text-gray-600 hover:text-gray-900"
+                ? "inline-flex h-11 items-center gap-1.5 rounded-full bg-cdm-crema px-3 text-sm font-bold text-cdm-verde"
+                : "inline-flex h-11 items-center gap-1.5 rounded-full px-3 text-sm font-bold text-cdm-crema/85 hover:bg-white/10 hover:text-white"
             }
           >
             <Calculator className="h-5 w-5" />
@@ -60,7 +58,7 @@ export function AdminShell({ children, rol = "admin" }: { children: React.ReactN
             <button
               type="submit"
               aria-label="Cerrar sesión"
-              className="flex items-center justify-center w-11 h-11 text-gray-400 hover:text-gray-900 transition-colors"
+              className="flex items-center justify-center w-11 h-11 rounded-full text-cdm-crema/80 hover:bg-white/10 hover:text-white transition-colors"
             >
               <LogOut className="h-5 w-5" />
             </button>

@@ -33,7 +33,7 @@ export function RefreshButton() {
       aria-busy={busy}
       aria-label={busy ? "Actualizando" : "Actualizar"}
       title="Actualizar"
-      className="flex items-center justify-center w-11 h-11 text-gray-400 hover:text-gray-900 transition-colors disabled:text-gray-900"
+      className="flex items-center justify-center w-11 h-11 rounded-full text-cdm-crema/80 hover:bg-white/10 hover:text-white transition-colors disabled:text-white"
     >
       <RotateCw className={`h-5 w-5 ${busy ? "motion-safe:animate-spin" : ""}`} />
     </button>
