@@ -15,8 +15,8 @@
 //   Mesa 7 ampliada: con mesitas auxiliares llega a 16–18 personas (grupos
 //   de 15 o más). La fila 1–6 no se junta con la 7.
 //
-// Confirmado por el dueño el 19-dic-2026. Pendiente: si las mesitas
-// auxiliares quitan sitio a alguna otra mesa.
+// Confirmado por el dueño el 19-dic-2026. Las mesitas auxiliares no quitan
+// sitio a ninguna otra mesa.
 
 import type { Combinacion, Sala, Unidad, Zona } from "./tipos";
 
