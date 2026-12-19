@@ -18,6 +18,7 @@ import { getHorasConMesa } from "@/actions/motor";
 import { generateTimeSlots, todayBarcelona, addDaysToDate, nowBarcelona } from "@/lib/utils";
 import type { FranjaBloqueada, DiaCerrado } from "@/lib/supabase/types";
 import type { NivelDia } from "@/lib/nivel-dia";
+import { HoraPicker, type EstadoHora } from "@/components/forms/HoraPicker";
 import Link from "next/link";
 
 function localeCode(locale: string) {
@@ -145,6 +146,20 @@ function Calendar({ year, month, selectedDate, today, maxDate, closedDates, loca
 
 const ALERGIAS_KEYS = ["vegano", "celiaco", "lactosa", "frutos_secos"] as const;
 
+/** Si la hora elegida se llena mientras rellenan los datos: las `n` más cercanas a ella, en orden (las 00:xx, al final). */
+function horasCercanas(horas: string[], elegida: string | null, n = 8): string[] {
+  const min = (h: string) => {
+    const [hh, mm] = h.split(":").map(Number);
+    return (hh < 6 ? hh + 24 : hh) * 60 + mm;
+  };
+  if (!elegida) return horas.slice(0, n);
+  const ref = min(elegida);
+  return [...horas]
+    .sort((a, b) => Math.abs(min(a) - ref) - Math.abs(min(b) - ref))
+    .slice(0, n)
+    .sort((a, b) => min(a) - min(b));
+}
+
 interface Props {
   franjasBloqueadas: FranjaBloqueada[];
   diasCerrados: DiaCerrado[];
@@ -185,6 +200,8 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
   const [calMonth, setCalMonth] = useState(initialFecha ? Number(initialFecha.slice(5, 7)) : now.getMonth() + 1);
   const [selectedDate, setSelectedDate] = useState<string | null>(initialFecha ?? null);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
+  // La hora en punto que se está mirando ("21"): se mantiene al cambiar de día o de personas
+  const [horaVista, setHoraVista] = useState<string | null>(null);
   const [personas, setPersonas] = useState(initialPersonas ?? 2);
   // lo que se escribe en el campo de grupo (puede estar a medias mientras se teclea)
   const [grupoTxt, setGrupoTxt] = useState(String(initialPersonas && initialPersonas > limiteGrupo ? initialPersonas : limiteGrupo + 1));
@@ -197,6 +214,9 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
   const [horasMotor, setHorasMotor] = useState<string[] | null | undefined>(undefined);
   const [embedSuccess, setEmbedSuccess] = useState<EmbedSuccess | null>(null);
   const timeSlotsRef = useRef<HTMLDivElement>(null);
+  const continuarRef = useRef<HTMLButtonElement>(null);
+  // Al elegir día (o al llegar con ?fecha=): cuando ya se saben las horas, se desplaza para que se vean enteras
+  const verHoras = useRef(Boolean(initialFecha));
   const step2Ref = useRef<HTMLDivElement>(null);
 
   const { register, handleSubmit, setValue, trigger, watch, formState: { errors } } = useForm<ReservaInput>({
@@ -214,8 +234,8 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
 
   const allSlots = generateTimeSlots();
 
-  const availableSlots = (() => {
-    if (!selectedDate) return allSlots;
+  // Cada hora del día elegido: libre, sin mesa (el motor), bloqueada desde el panel o ya pasada (hoy)
+  const estadoHora = (() => {
     const blocked = new Set(
       franjasBloqueadas.filter((f) => f.fecha === selectedDate).map((f) => f.hora.slice(0, 5))
     );
@@ -223,17 +243,19 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
       ? (() => { const n = nowBarcelona(); return n.getHours() * 60 + n.getMinutes(); })()
       : -1;
     const conMesa = Array.isArray(horasMotor) ? new Set(horasMotor) : null;
-    return allSlots.filter((slot) => {
-      if (blocked.has(slot)) return false;
-      if (conMesa && !conMesa.has(slot)) return false;
+    return (slot: string): EstadoHora => {
       if (nowMins >= 0) {
         const [hh, mm] = slot.split(":").map(Number);
-        if (hh === 0) return true;
-        if (hh * 60 + mm - nowMins < 15) return false;
+        // las 00:xx son la madrugada de ese mismo día: siempre llegan después
+        if (hh !== 0 && hh * 60 + mm - nowMins < 15) return "pasada";
       }
-      return true;
-    });
+      if (blocked.has(slot)) return "bloqueada";
+      if (conMesa && !conMesa.has(slot)) return "lleno";
+      return "libre";
+    };
   })();
+
+  const availableSlots = selectedDate ? allSlots.filter((slot) => estadoHora(slot) === "libre") : allSlots;
 
   // Pide al motor las horas con mesa cada vez que cambian el día o las personas. Si tarda más de
   // 4 s o falla, se ofrecen las horas de siempre (el servidor vuelve a comprobarlo al reservar).
@@ -257,11 +279,16 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
     }
   }, [horasMotor, selectedTime, setValue]);
 
+  // Antes se desplazaba al tocar el día, cuando aún ponía «Buscando mesa…», y las horas quedaban fuera de la
+  // pantalla. Ahora espera a que lleguen y deja a la vista las horas y «Continuar».
   useEffect(() => {
-    if (selectedDate && timeSlotsRef.current) {
-      setTimeout(() => timeSlotsRef.current?.scrollIntoView({ behavior: "smooth", block: "nearest" }), 80);
-    }
-  }, [selectedDate]);
+    if (!verHoras.current || !selectedDate || horasMotor === undefined) return;
+    verHoras.current = false;
+    const suave = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    requestAnimationFrame(() => {
+      (continuarRef.current ?? timeSlotsRef.current)?.scrollIntoView({ behavior: suave ? "smooth" : "auto", block: "nearest" });
+    });
+  }, [horasMotor, selectedDate]);
 
   useEffect(() => {
     if (step === 2 && step2Ref.current) {
@@ -285,6 +312,10 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
   }
 
   function handleDateSelect(date: string) {
+    if (date !== selectedDate) {
+      setHorasMotor(undefined); // que no se desplace con las horas del día anterior
+      verHoras.current = true;
+    }
     setSelectedDate(date);
     setSelectedTime(null);
     setAlternatives([]);
@@ -294,6 +325,7 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
 
   function handleTimeSelect(time: string) {
     setSelectedTime(time);
+    setHoraVista(time.slice(0, 2)); // también si llega de «¿Probamos con otra hora?»: al volver, se ve marcada
     setServerError(null);
     setAlternatives([]);
     setValue("hora", time, { shouldValidate: true });
@@ -334,7 +366,7 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
         if ("dbError" in result && result.dbError) setDbError(result.dbError);
         if (result.error === "franja_bloqueada" && selectedDate) {
           getAvailableSlots(selectedDate, personas)
-            .then((slots) => setAlternatives(slots.filter((s) => s !== selectedTime)))
+            .then((slots) => setAlternatives(horasCercanas(slots.filter((s) => s !== selectedTime), selectedTime)))
             .catch(() => {});
         }
         return;
@@ -518,6 +550,7 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
                 {t("hora_seccion")}
                 <span style={{ fontWeight: 400, letterSpacing: "normal", textTransform: "none", marginLeft: 8, fontSize: "0.9375rem", color: "var(--cdm-fg)" }}>
                   {formatDateShort(selectedDate, locale)}
+                  {selectedTime && `, ${t("a_las", { hora: selectedTime })}`}
                 </span>
               </p>
               {horasMotor === undefined ? (
@@ -525,23 +558,22 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
               ) : availableSlots.length === 0 ? (
                 <p className="cdm-note">{Array.isArray(horasMotor) ? t("sin_mesa_dia", { personas }) : t("no_slots")}</p>
               ) : (
-                <div className="cdm-slots" role="group" aria-labelledby="horas-lab">
-                  {availableSlots.map((slot) => (
-                    <button key={slot} type="button" onClick={() => handleTimeSelect(slot)} aria-pressed={selectedTime === slot}
-                      className={`cdm-pick ${selectedTime === slot ? "is-on" : ""}`}>
-                      {slot}
-                    </button>
-                  ))}
-                </div>
-              )}
-              {availableSlots.some((s) => s.startsWith("00:")) && (
-                <p className="mt-2 text-sm text-muted-foreground">{t("midnight_note")}</p>
+                <HoraPicker
+                  horas={allSlots}
+                  estado={estadoHora}
+                  seleccion={selectedTime}
+                  onSelect={handleTimeSelect}
+                  horaVista={horaVista}
+                  onHoraVista={setHoraVista}
+                  labelledBy="horas-lab"
+                />
               )}
               {errors.hora && <p className="mt-2 text-xs text-destructive">{errMsg(errors.hora.message)}</p>}
             </div>
           )}
 
           <Button
+            ref={continuarRef}
             type="button"
             size="lg"
             className="cdm-btn w-full"
