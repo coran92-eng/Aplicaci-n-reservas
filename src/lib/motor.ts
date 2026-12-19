@@ -51,7 +51,7 @@ export interface Duraciones {
 
 export const DURACIONES_POR_DEFECTO: Duraciones = { desayuno: 60, comida: 90, tarde: 90, cena: 135, noche: 90 };
 
-export const MESAS_BAJA = ["7A", "7B", "1", "2", "3", "4", "5", "6"];
+export const MESAS_BAJA = ["1", "2", "3", "4", "5", "6", "7A", "7B"]; // orden del planning: 1–6 y luego el 7
 export const MESAS_ARRIBA = ["8", "9", "10", "11", "12", "13"];
 
 const FILA_BAJA = ["1", "2", "3", "4", "5", "6"];
