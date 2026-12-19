@@ -7,7 +7,7 @@ import { hhmm } from "@/lib/motor";
 import { duracionTexto, menuCorto, minutosTarde } from "@/lib/sala";
 import { BotonConfirmar, ChipsAvisos, FUENTE, etiquetaMesa, notasDe } from "./comun";
 import { SentarRapido } from "./SentarRapido";
-import { BOTON_OK, BOTON_PELIGRO, BOTON_SECUNDARIO, CUENTA, TARJETA, TITULO_BLOQUE } from "./ui";
+import { BOTON_OK, BOTON_PELIGRO, BOTON_SECUNDARIO, CUENTA, PROCEDENCIA, TARJETA, TITULO_BLOQUE } from "./ui";
 
 const VENTANA = 90; // minutos: quién llega de aquí a hora y media
 
@@ -102,7 +102,8 @@ export function VistaAhora({
                           <span className={`block text-cdm-tinta ${t.linea}`}>
                             <span className="font-bold">{r.personas} p</span> ·{" "}
                             {r.opcion ? <span className="font-bold">{r.opcion.nombre}</span> : <span className="font-bold text-tarde-fuerte">sin mesa</span>}
-                            {r.menu ? ` · ${menuCorto(r.menu)}` : ""} · <span className="text-cdm-gris">{FUENTE[r.fuente]}</span>
+                            {r.menu ? ` · ${menuCorto(r.menu)}` : ""} ·{" "}
+                            <span className={`rounded px-1.5 py-0.5 text-sm font-bold ${PROCEDENCIA[r.fuente].pastilla}`}>{FUENTE[r.fuente]}</span>
                             {r.estado === "pendiente_aprobacion" ? <span className="font-bold text-llega-texto"> · por validar</span> : ""}
                           </span>
                           <span className="mt-1 block"><ChipsAvisos r={r} grande={grande} /></span>

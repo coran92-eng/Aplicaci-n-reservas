@@ -22,6 +22,24 @@ export const TARJETA = "rounded-2xl border border-cdm-linea bg-white shadow-[0_1
 export const TITULO_BLOQUE = "flex items-center gap-2 text-xl font-bold text-cdm-tinta";
 export const CUENTA = "inline-flex min-w-7 items-center justify-center rounded-full px-2 py-0.5 text-sm font-bold";
 
+type Fuente = "app" | "thefork" | "walkin" | "telefono" | "whatsapp" | "otra";
+type ColorFuente = { fondo: string; borde: string; texto: string; pastilla: string };
+
+/**
+ * De dónde viene cada reserva (Coran, 19/12: «antes sabíamos la procedencia por el color»).
+ * En el planning es el color de la barra; en Ahora y en la ficha, la pastilla del canal.
+ * Los mismos colores que antes del rediseño: verde web, naranja TheFork, azul cielo WhatsApp,
+ * gris sin reserva; y morado para teléfono y las apuntadas en el bar.
+ */
+export const PROCEDENCIA: Record<Fuente, ColorFuente> = {
+  app: { fondo: "bg-emerald-100", borde: "border-emerald-500", texto: "text-emerald-950", pastilla: "bg-emerald-700 text-white" },
+  thefork: { fondo: "bg-orange-100", borde: "border-orange-400", texto: "text-orange-950", pastilla: "bg-orange-700 text-white" },
+  whatsapp: { fondo: "bg-sky-100", borde: "border-sky-500", texto: "text-sky-950", pastilla: "bg-sky-700 text-white" },
+  telefono: { fondo: "bg-violet-100", borde: "border-violet-500", texto: "text-violet-950", pastilla: "bg-violet-700 text-white" },
+  otra: { fondo: "bg-violet-100", borde: "border-violet-500", texto: "text-violet-950", pastilla: "bg-violet-700 text-white" },
+  walkin: { fondo: "bg-slate-100", borde: "border-slate-400", texto: "text-slate-900", pastilla: "bg-slate-600 text-white" },
+};
+
 /** Colores por estado, los mismos en Ahora, Plano y Planning. */
 export const ESTADO = {
   llega: { fondo: "bg-llega-fondo", borde: "border-llega-borde", texto: "text-llega-texto", fuerte: "bg-llega-fuerte", barra: "bg-llega-borde" },
