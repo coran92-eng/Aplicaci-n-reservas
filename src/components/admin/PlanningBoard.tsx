@@ -27,7 +27,7 @@ import { VistaAhora } from "@/components/admin/planning/VistaAhora";
 import { VistaPlano } from "@/components/admin/planning/VistaPlano";
 import { HojaServicio } from "@/components/admin/planning/HojaServicio";
 import { Buscador } from "@/components/admin/planning/Buscador";
-import { BOTON_OK, BOTON_PELIGRO, BOTON_PRINCIPAL, BOTON_SECUNDARIO, BOTON_SUAVE, TARJETA } from "@/components/admin/planning/ui";
+import { BOTON_OK, BOTON_PELIGRO, BOTON_PRINCIPAL, BOTON_SECUNDARIO, BOTON_SUAVE, PROCEDENCIA, TARJETA } from "@/components/admin/planning/ui";
 
 // ── Tipos que manda la página (todo serializable) ─────────────────────────────
 
@@ -126,12 +126,25 @@ function fechaLarga(fecha: string) {
 
 const MENUS_SUGERIDOS = ["Carta", "Menú Navidad", "Menú Navidad con bebida", "Menú infantil", "Menú vegetariano"];
 
-/** Barra del planning por estado: esperando (ámbar), sentados (azul), pendiente de validar (borde a rayas). */
-function colorBarra(r: PlanningReserva) {
-  if (r.estado === "pendiente_aprobacion") return "bg-white border-dashed border-llega-borde text-llega-texto";
-  if (r.estado === "llegado") return "bg-sentado-fondo border-sentado-borde text-sentado-texto";
-  return "bg-llega-fondo border-llega-borde text-llega-texto";
+/**
+ * Barra del planning: el color dice de dónde viene la reserva (web, TheFork, WhatsApp…) y el borde,
+ * cómo está: rojo si va tarde, azul si ya están sentados, a rayas si está pendiente de validar.
+ */
+function colorBarra(r: PlanningReserva, tarde: number) {
+  if (r.estado === "pendiente_aprobacion") return "border-2 border-dashed border-llega-borde bg-white text-llega-texto";
+  const p = PROCEDENCIA[r.fuente];
+  const borde =
+    tarde > 0 ? "border-[3px] border-tarde-fuerte" : r.estado === "llegado" ? "border-[3px] border-sentado-fuerte" : `border-2 ${p.borde}`;
+  return `${p.fondo} ${p.texto} ${borde}`;
 }
+
+const LEYENDA_PROCEDENCIA: [PlanningReserva["fuente"], string][] = [
+  ["app", "Web"],
+  ["thefork", "TheFork"],
+  ["whatsapp", "WhatsApp"],
+  ["telefono", "Teléfono o en el bar"],
+  ["walkin", "Sin reserva"],
+];
 
 /**
  * Una reserva en varias mesas seguidas del planning (1+2, la 7 entera, 10+11…) se dibuja una sola
@@ -500,13 +513,27 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
 
       <DondeSentar data={data} esHoy={esHoy} onPropia={(id) => propias.current.add(id)} />
 
-      {/* Leyenda: el color dice el estado, igual que en Ahora y en el plano */}
-      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-cdm-tinta">
-        <span className="inline-flex items-center gap-1.5"><span className="h-4 w-6 rounded border-2 border-llega-borde bg-llega-fondo" />Reservada, aún no ha llegado</span>
-        <span className="inline-flex items-center gap-1.5"><span className="h-4 w-6 rounded border-2 border-tarde-fuerte bg-tarde-fondo" />Va tarde</span>
-        <span className="inline-flex items-center gap-1.5"><span className="h-4 w-6 rounded border-2 border-sentado-borde bg-sentado-fondo" />Sentados</span>
-        <span className="inline-flex items-center gap-1.5"><span className="h-4 w-6 rounded border-2 border-dashed border-llega-borde bg-white" />Pendiente de validar</span>
-        {esHoy && <span className="inline-flex items-center gap-1.5"><span className="h-4 w-1 rounded bg-cdm-cobre" />Ahora</span>}
+      {/* Leyenda: el color dice de dónde viene la reserva; el borde, cómo está */}
+      <div className="mt-4 space-y-2 text-sm text-cdm-tinta">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <span className="font-bold">De dónde viene:</span>
+          {LEYENDA_PROCEDENCIA.map(([f, texto]) => (
+            <span key={f} className="inline-flex items-center gap-1.5">
+              <span className={`h-4 w-6 rounded border-2 ${PROCEDENCIA[f].fondo} ${PROCEDENCIA[f].borde}`} />
+              {texto}
+            </span>
+          ))}
+        </div>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <span className="font-bold">Cómo está:</span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-4 w-6 rounded border-[3px] border-tarde-fuerte bg-white" />⏰ Va tarde</span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="h-4 w-6 rounded border-[3px] border-sentado-fuerte bg-white" />
+            <Armchair className="h-4 w-4 text-sentado-fuerte" aria-hidden="true" /> Sentados
+          </span>
+          <span className="inline-flex items-center gap-1.5"><span className="h-4 w-6 rounded border-2 border-dashed border-llega-borde bg-white" />Pendiente de validar</span>
+          {esHoy && <span className="inline-flex items-center gap-1.5"><span className="h-4 w-1 rounded bg-cdm-cobre" />Ahora</span>}
+        </div>
       </div>
 
       {/* Cuadrante: mesas × horas */}
@@ -582,13 +609,13 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
                         av.celebracion ? "🎂" : null,
                         pais,
                         filas === 1 && notasTxt ? `📝 ${notasTxt}` : null,
-                        r.fuente === "thefork" || r.fuente === "whatsapp" || r.fuente === "telefono" ? FUENTE[r.fuente] : null,
+                        r.fuente === "thefork" || r.fuente === "whatsapp" || r.fuente === "telefono" || r.fuente === "otra" ? FUENTE[r.fuente] : null,
                       ].filter(Boolean).join(" · ");
                       return (
                         <button
                           key={r.id}
                           onClick={() => setSel(r)}
-                          className={`absolute top-1 z-[3] flex flex-col justify-center rounded-lg px-2 text-left leading-tight overflow-hidden shadow-sm ${grande ? "text-base" : "text-sm"} ${tarde ? "border-2 border-tarde-fuerte bg-tarde-fondo text-tarde-texto" : `border-2 ${colorBarra(r)}`} ${esNueva(r.id) ? "ring-2 ring-fuchsia-500 ring-offset-1" : ""}`}
+                          className={`absolute top-1 z-[3] flex flex-col justify-center rounded-lg px-2 text-left leading-tight overflow-hidden shadow-sm ${grande ? "text-base" : "text-sm"} ${colorBarra(r, tarde)} ${esNueva(r.id) ? "ring-2 ring-fuchsia-500 ring-offset-1" : ""}`}
                           style={{ left: left + 1, width: w, height: filas * (alto + 1) - 9 }}
                           title={[
                             `${r.hora} · ${r.nombre} · ${r.personas}p`,
@@ -600,6 +627,11 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
                         >
                           <span className="flex items-center gap-1">
                             {tarde > 0 && <span className="shrink-0 rounded bg-tarde-fuerte px-1 font-bold text-white">⏰ {tarde}′</span>}
+                            {r.estado === "llegado" && (
+                              <span className="shrink-0 rounded bg-sentado-fuerte p-0.5 text-white" title="Sentados">
+                                <Armchair className="h-3.5 w-3.5" aria-label="Sentados" />
+                              </span>
+                            )}
                             <span className="min-w-0 truncate"><span className="font-bold">{r.hora}</span> <span className="font-bold">{r.nombre}</span></span>
                             <span className="flex-1" />
                             {av.alergia && <span className="shrink-0 rounded bg-tarde-fuerte px-1 font-bold text-white">{corta ? "⚠️" : "⚠️ alergia"}</span>}
@@ -1160,7 +1192,8 @@ function Detalle({
             </p>
             <p className="text-2xl font-bold text-cdm-tinta">{r.nombre}</p>
             <p className="mt-0.5 text-base text-cdm-tinta">
-              <span className="font-bold">{r.hora}–{hhmm(r.inicio + r.duracion)}</span> · {r.personas} personas · {FUENTE[r.fuente]}
+              <span className="font-bold">{r.hora}–{hhmm(r.inicio + r.duracion)}</span> · {r.personas} personas ·{" "}
+              <span className={`rounded px-1.5 py-0.5 text-sm font-bold ${PROCEDENCIA[r.fuente].pastilla}`}>{FUENTE[r.fuente]}</span>
               {r.opcion ? <> · <span className="font-bold">{r.opcion.nombre}</span></> : null}
             </p>
             {r.telefono && (
