@@ -1,20 +1,23 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, X, Plus, Armchair, AlertTriangle, Phone, Type, Clock, Map as MapaIcono, LayoutGrid, ClipboardList, Users, Check } from "lucide-react";
+import { ChevronLeft, ChevronRight, X, Plus, Armchair, AlertTriangle, Phone, Type, Clock, Map as MapaIcono, LayoutGrid, ClipboardList, Users, Check, Undo2 } from "lucide-react";
 import { addDaysToDate, nowBarcelona } from "@/lib/utils";
 import { duracionPorHora } from "@/lib/motor";
 import { avisosDe, eur, menuCorto, minutosTarde, paisDe, senalADescontar, sinAvisosSistema } from "@/lib/sala";
 import {
+  apuntarReservaRapida,
   buscarDondeSentar,
   cambiarEstadoExterna,
   crearReservaExterna,
+  deshacerApunte,
   devolverMesa,
   fijarMesas,
   guardarDetalles,
   marcarEstado,
+  nombrarApunte,
   sentarSinReserva,
   terminarReserva,
   type SitioLibre,
@@ -239,7 +242,10 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
     const marcadas: Record<string, number> = {};
     for (const [id, r] of actual) {
       if (!prev.has(id) && r.fuente !== "walkin") {
-        nuevosAvisos.push({ id: `n-${id}`, texto: `Nueva reserva · ${r.hora} · ${r.nombre} · ${r.personas} p · ${FUENTE[r.fuente]}`, tipo: "nueva" });
+        // Las que se acaban de apuntar en este iPad no avisan (ya se sabe), pero sí salen marcadas
+        if (!propias.current.has(id)) {
+          nuevosAvisos.push({ id: `n-${id}`, texto: `Nueva reserva · ${r.hora} · ${r.nombre} · ${r.personas} p · ${FUENTE[r.fuente]}`, tipo: "nueva" });
+        }
         marcadas[id] = Date.now();
       }
     }
@@ -439,7 +445,7 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
             onEstado={(r, e) => estado(r, e)}
             onTerminar={terminar}
             onSentar={sentar}
-            extra={<DondeSentar data={data} esHoy={esHoy} />}
+            extra={<DondeSentar data={data} esHoy={esHoy} onPropia={(id) => propias.current.add(id)} />}
           />
         </>
       )}
@@ -492,7 +498,7 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
         </p>
       )}
 
-      <DondeSentar data={data} esHoy={esHoy} />
+      <DondeSentar data={data} esHoy={esHoy} onPropia={(id) => propias.current.add(id)} />
 
       {/* Leyenda: el color dice el estado, igual que en Ahora y en el plano */}
       <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-cdm-tinta">
@@ -687,27 +693,35 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
 
 // ── ¿Dónde siento a…? ────────────────────────────────────────────────────────
 
-function DondeSentar({ data, esHoy }: { data: PlanningData; esHoy: boolean }) {
+type Busqueda = { hora: string; sitios: SitioLibre[]; personas: number; ahora: boolean; cabe: boolean; alternativas: string[] };
+/** Lo último que se ha hecho desde «¿Dónde siento a…?», para ponerle nombre o deshacerlo. */
+type Apunte = { tipo: "app" | "externa"; id: string; texto: string; sentados: boolean; conNombre: boolean };
+
+function DondeSentar({ data, esHoy, onPropia }: { data: PlanningData; esHoy: boolean; onPropia?: (id: string) => void }) {
   const router = useRouter();
   const [personas, setPersonas] = useState(2);
   const [hora, setHora] = useState("20:00"); // solo para otros días; hoy se busca «ahora» o a la hora elegida
-  // ahora: la búsqueda es para quien está en la puerta (solo entonces se puede sentar desde aquí)
-  const [res, setRes] = useState<{ hora: string; sitios: SitioLibre[]; personas: number; ahora: boolean } | null>(null);
-  const [cargando, setCargando] = useState(false);
+  // ahora: la búsqueda es para quien está en la puerta (entonces se sienta tocando la mesa)
+  const [res, setRes] = useState<Busqueda | null>(null);
+  const [ocupado, setOcupado] = useState<null | "Buscando…" | "Guardando…">(null);
   const [msg, setMsg] = useState<string | null>(null);
+  const [hecho, setHecho] = useState<Apunte | null>(null);
+  const [nombre, setNombre] = useState("");
+  const [telefono, setTelefono] = useState("");
 
   async function buscar(p: number, h: string | null) {
-    setCargando(true);
+    setOcupado("Buscando…");
     setMsg(null);
     setRes(null);
+    setHecho(null);
     try {
       const r = await buscarDondeSentar(data.fecha, p, h ?? undefined);
-      if (r.ok) setRes({ hora: r.hora, sitios: r.sitios, personas: p, ahora: h === null });
+      if (r.ok) setRes({ hora: r.hora, sitios: r.sitios, personas: p, ahora: h === null, cabe: r.cabe, alternativas: r.alternativas });
       else setMsg("No se pudo buscar.");
     } catch {
       setMsg("No se pudo buscar. Prueba otra vez.");
     } finally {
-      setCargando(false);
+      setOcupado(null);
     }
   }
 
@@ -724,36 +738,136 @@ function DondeSentar({ data, esHoy }: { data: PlanningData; esHoy: boolean }) {
     setRes(null);
   }
 
-  async function sentar(s: SitioLibre) {
+  /** Una de las horas que sí tienen sitio: se mira esa hora (y desde ahí se apunta). */
+  function probarHora(h: string) {
     if (!res) return;
-    setCargando(true);
+    setHora(h);
+    buscar(res.personas, h);
+  }
+
+  /** Ahora: tocar la mesa los sienta ya (sin reserva, llegados y con la mesa fija). */
+  async function sentar(s: SitioLibre) {
+    if (!res || ocupado) return;
+    setOcupado("Guardando…");
+    setMsg(null);
     try {
       const r = await sentarSinReserva({ fecha: data.fecha, hora: res.hora, personas: res.personas, mesas: s.mesas });
-      if (r.ok) {
-        setMsg(`Sentados en ${s.nombre}.`);
+      if (r.ok && r.id) {
+        setHecho({ tipo: "app", id: r.id, texto: `Sentados en ${s.nombre} · ${res.personas} p`, sentados: true, conNombre: false });
         setRes(null);
+        setNombre("");
         router.refresh();
-      } else setMsg("No se pudo guardar.");
+      } else setMsg("No se pudo guardar. Prueba otra vez.");
     } catch {
       setMsg("No se pudo guardar. Prueba otra vez.");
     } finally {
-      setCargando(false);
+      setOcupado(null);
     }
   }
+
+  /** Más tarde u otro día: se apunta la reserva aquí mismo y el planning le da mesa. */
+  async function apuntar(e: FormEvent) {
+    e.preventDefault();
+    if (!res || ocupado) return;
+    const { hora: h, personas: p } = res;
+    const quien = nombre.trim();
+    setOcupado("Guardando…");
+    setMsg(null);
+    try {
+      const r = await apuntarReservaRapida({ fecha: data.fecha, hora: h, personas: p, nombre, telefono });
+      if (r.ok) {
+        onPropia?.(r.id); // apuntada aquí: sin aviso de «Nueva reserva» en este iPad
+        setHecho({ tipo: "externa", id: r.id, texto: `Apuntada: ${h} · ${p} p · ${quien || "sin nombre"}`, sentados: false, conNombre: true });
+        setRes(null);
+        setNombre("");
+        setTelefono("");
+        router.refresh();
+      } else if (r.error === "no_cabe") {
+        await buscar(p, h); // enseña las horas que aún tienen sitio
+        setMsg("Ya no cabe a esa hora: acaban de coger el sitio. Mira las otras horas.");
+      } else setMsg("No se pudo guardar. Prueba otra vez.");
+    } catch {
+      setMsg("No se pudo guardar. Prueba otra vez.");
+    } finally {
+      setOcupado(null);
+    }
+  }
+
+  async function guardarNombre(e: FormEvent) {
+    e.preventDefault();
+    const n = nombre.trim();
+    if (!hecho || !n || ocupado) return;
+    setOcupado("Guardando…");
+    setMsg(null);
+    try {
+      const r = await nombrarApunte({ tipo: hecho.tipo, id: hecho.id, nombre: n });
+      if (r.ok) {
+        setHecho({ ...hecho, texto: `${hecho.texto} · ${n}`, conNombre: true });
+        setNombre("");
+        router.refresh();
+      } else setMsg("No se pudo guardar el nombre.");
+    } catch {
+      setMsg("No se pudo guardar el nombre.");
+    } finally {
+      setOcupado(null);
+    }
+  }
+
+  async function deshacer() {
+    if (!hecho || ocupado) return;
+    const a = hecho;
+    setOcupado("Guardando…");
+    setMsg(null);
+    try {
+      onPropia?.(a.id); // que no salte el aviso de «Ya no está»
+      const r = await deshacerApunte({ tipo: a.tipo, id: a.id });
+      if (r.ok) {
+        setHecho(null);
+        setMsg(a.sentados ? "Deshecho: la mesa vuelve a estar libre." : "Deshecho: la reserva ya no está apuntada.");
+        router.refresh();
+      } else {
+        setMsg(r.error === "tarde" ? "Ya no se puede deshacer desde aquí (han pasado 15 min): ábrela en el planning." : "No se pudo deshacer. Prueba otra vez.");
+      }
+    } catch {
+      setMsg("No se pudo deshacer. Prueba otra vez.");
+    } finally {
+      setOcupado(null);
+    }
+  }
+
+  const sinMesa = (texto: string, alternativas: string[]) => (
+    <div className="rounded-xl border-2 border-tarde-borde bg-tarde-fondo px-4 py-3">
+      <p className="text-base font-bold text-tarde-texto">{texto}</p>
+      {alternativas.length > 0 ? (
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <span className="text-base text-tarde-texto">Sí hay sitio a las</span>
+          {alternativas.map((h) => (
+            <button key={h} type="button" className={BTN} onClick={() => probarHora(h)} disabled={!!ocupado}>
+              {h}
+            </button>
+          ))}
+        </div>
+      ) : (
+        <p className="mt-1 text-base text-tarde-texto">Tampoco hay en las horas de alrededor.</p>
+      )}
+    </div>
+  );
 
   return (
     <div className={`p-4 ${TARJETA}`}>
       <p className="mb-1 flex items-center gap-2 text-xl font-bold text-cdm-tinta">
         <Armchair className="h-6 w-6 text-libre-fuerte" aria-hidden="true" /> ¿Dónde siento a…?
       </p>
-      <p className="mb-3 text-base text-cdm-gris">Para quien entra sin reserva: toca cuántos son.</p>
+      <p className="mb-3 text-base text-cdm-gris">
+        {esHoy ? "Para quien entra sin reserva: toca cuántos son." : "Cuántos son y a qué hora: si hay sitio, se apunta aquí mismo."}
+      </p>
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Cuántas personas son">
         {[1, 2, 3, 4, 5, 6].map((n) => (
           <button
             key={n}
             type="button"
             onClick={() => elegir(n)}
-            disabled={cargando}
+            disabled={!!ocupado}
             aria-pressed={personas === n}
             className={`h-14 min-w-14 rounded-xl border-2 px-3 text-2xl font-bold ${
               personas === n ? "border-cdm-verde bg-cdm-verde text-cdm-crema" : "border-cdm-linea bg-white text-cdm-tinta hover:border-cdm-gris"
@@ -770,7 +884,7 @@ function DondeSentar({ data, esHoy }: { data: PlanningData; esHoy: boolean }) {
       </div>
       {esHoy ? (
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          <button type="button" className={`${BTN_MAIN} min-h-14 px-6 text-lg`} onClick={() => buscar(personas, null)} disabled={cargando}>
+          <button type="button" className={`${BTN_MAIN} min-h-14 px-6 text-lg`} onClick={() => buscar(personas, null)} disabled={!!ocupado}>
             <Clock className="h-5 w-5" aria-hidden="true" /> Ahora · buscar mesa
           </button>
           <label className="flex items-center gap-2 text-base text-cdm-gris">
@@ -778,7 +892,7 @@ function DondeSentar({ data, esHoy }: { data: PlanningData; esHoy: boolean }) {
             <select
               value=""
               onChange={(e) => e.target.value && buscar(personas, e.target.value)}
-              disabled={cargando}
+              disabled={!!ocupado}
               className={CAMPO}
             >
               <option value="">elegir hora…</option>
@@ -795,43 +909,109 @@ function DondeSentar({ data, esHoy }: { data: PlanningData; esHoy: boolean }) {
               <option key={s} value={s}>{s}</option>
             ))}
           </select>
-          <button type="button" className={BTN_MAIN} onClick={() => buscar(personas, hora)} disabled={cargando}>Buscar mesa</button>
+          <button type="button" className={BTN_MAIN} onClick={() => buscar(personas, hora)} disabled={!!ocupado}>Buscar mesa</button>
         </div>
       )}
-      {cargando && <p className="mt-3 text-base text-cdm-gris">Buscando…</p>}
+      {ocupado && <p className="mt-3 text-base text-cdm-gris">{ocupado}</p>}
       {msg && <p className="mt-3 text-base font-bold text-cdm-tinta" role="status">{msg}</p>}
-      {res && !cargando && (
+
+      {/* Hecho: se puede poner nombre después (a los que acaban de sentarse) o deshacer el toque */}
+      {hecho && (
+        <div className="mt-4 rounded-xl border-2 border-libre-borde bg-libre-fondo p-4" role="status">
+          <p className="flex items-start gap-2 text-lg font-bold text-libre-texto">
+            <Check className="mt-0.5 h-6 w-6 shrink-0" aria-hidden="true" /> {hecho.texto}
+          </p>
+          {hecho.sentados && !hecho.conNombre && (
+            <form onSubmit={guardarNombre} className="mt-3 flex flex-wrap gap-2">
+              <input
+                value={nombre}
+                onChange={(e) => setNombre(e.target.value)}
+                placeholder="Nombre (opcional)"
+                aria-label="Nombre (opcional)"
+                maxLength={80}
+                autoComplete="off"
+                className={`${CAMPO} min-w-0 flex-1 basis-48`}
+              />
+              <button type="submit" className={BTN} disabled={!!ocupado || !nombre.trim()}>Guardar nombre</button>
+            </form>
+          )}
+          <button type="button" className={`${BTN_GHOST} mt-2 -ml-2`} onClick={deshacer} disabled={!!ocupado}>
+            <Undo2 className="h-5 w-5" aria-hidden="true" /> Deshacer
+          </button>
+        </div>
+      )}
+
+      {res && !ocupado && (
         <div className="mt-4">
           <p className="mb-2 text-base font-bold text-cdm-tinta">
-            {res.ahora ? `Ahora (${res.hora}), para ${res.personas}:` : `A las ${res.hora}, para ${res.personas}:`}
+            {res.ahora ? `Ahora (${res.hora}), para ${res.personas}` : `A las ${res.hora}, para ${res.personas}`}
+            {res.ahora && res.sitios.length > 0 && <span className="font-normal text-cdm-gris"> · toca la mesa y quedan sentados</span>}
           </p>
-          {res.sitios.length === 0 ? (
-            <p className="rounded-xl border-2 border-tarde-borde bg-tarde-fondo px-4 py-3 text-base font-bold text-tarde-texto">
-              {res.ahora ? `Ahora no hay mesa para ${res.personas}.` : `A las ${res.hora} no hay mesa para ${res.personas}.`}
-            </p>
+          {res.ahora ? (
+            res.sitios.length === 0 ? (
+              sinMesa(`Ahora no hay mesa para ${res.personas}.`, res.alternativas)
+            ) : (
+              <ul className="space-y-2">
+                {res.sitios.map((s) => (
+                  <li key={s.opcionId}>
+                    <button
+                      type="button"
+                      onClick={() => sentar(s)}
+                      disabled={!!ocupado}
+                      aria-label={`Sentar aquí: ${s.nombre}`}
+                      className={`flex w-full items-center justify-between gap-3 rounded-xl border-2 px-4 py-3 text-left transition-colors focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-cdm-cobre disabled:opacity-50 ${
+                        s.completo ? "border-libre-borde bg-libre-fondo hover:border-libre-fuerte" : "border-llega-borde bg-llega-fondo hover:border-llega-fuerte"
+                      }`}
+                    >
+                      <span>
+                        <span className="block text-lg font-bold text-cdm-tinta">{s.nombre}</span>
+                        <span className={`text-base ${s.completo ? "text-libre-texto" : "font-bold text-llega-texto"}`}>
+                          {s.libreHasta ? `libre hasta las ${s.libreHasta}` : "libre el resto del día"}
+                          {!s.completo && " · poco rato"}
+                        </span>
+                      </span>
+                      <span className="inline-flex shrink-0 items-center gap-1.5 rounded-xl bg-libre-fuerte px-4 py-2.5 text-base font-bold text-white">
+                        <Check className="h-5 w-5" aria-hidden="true" /> Sentar aquí
+                      </span>
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )
+          ) : res.cabe ? (
+            <form onSubmit={apuntar} className="rounded-xl border-2 border-libre-borde bg-libre-fondo p-4">
+              <p className="flex items-center gap-2 text-lg font-bold text-libre-texto">
+                <Check className="h-6 w-6" aria-hidden="true" /> Hay mesa.
+              </p>
+              <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                <input
+                  value={nombre}
+                  onChange={(e) => setNombre(e.target.value)}
+                  placeholder="Nombre (opcional)"
+                  aria-label="Nombre (opcional)"
+                  maxLength={80}
+                  autoComplete="off"
+                  className={CAMPO}
+                />
+                <input
+                  value={telefono}
+                  onChange={(e) => setTelefono(e.target.value)}
+                  placeholder="Teléfono (opcional)"
+                  aria-label="Teléfono (opcional)"
+                  type="tel"
+                  inputMode="tel"
+                  maxLength={40}
+                  autoComplete="off"
+                  className={CAMPO}
+                />
+              </div>
+              <button type="submit" className={`${BOTON_OK} mt-3 min-h-14 px-6 text-lg`} disabled={!!ocupado}>
+                <Check className="h-5 w-5" aria-hidden="true" /> Apuntar reserva a las {res.hora}
+              </button>
+              <p className="mt-2 text-sm text-libre-texto">El planning le pone la mesa que mejor encaja.</p>
+            </form>
           ) : (
-            <ul className="space-y-2">
-              {res.sitios.map((s) => (
-                <li
-                  key={s.opcionId}
-                  className={`flex items-center justify-between gap-3 rounded-xl border-2 px-4 py-3 ${s.completo ? "border-libre-borde bg-libre-fondo" : "border-llega-borde bg-llega-fondo"}`}
-                >
-                  <span>
-                    <span className="block text-lg font-bold text-cdm-tinta">{s.nombre}</span>
-                    <span className={`text-base ${s.completo ? "text-libre-texto" : "font-bold text-llega-texto"}`}>
-                      {s.libreHasta ? `libre hasta las ${s.libreHasta}` : "libre el resto del día"}
-                      {!s.completo && " · poco rato"}
-                    </span>
-                  </span>
-                  {res.ahora && (
-                    <button type="button" className={BOTON_OK} onClick={() => sentar(s)} disabled={cargando}>Sentar aquí</button>
-                  )}
-                </li>
-              ))}
-            </ul>
-          )}
-          {!res.ahora && res.sitios.length > 0 && (
-            <p className="mt-2 text-sm text-cdm-gris">Es para ver el hueco. Para guardarla, «Apuntar reserva».</p>
+            sinMesa(`A las ${res.hora} no hay mesa para ${res.personas}.`, res.alternativas)
           )}
         </div>
       )}
