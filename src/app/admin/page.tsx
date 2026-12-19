@@ -4,10 +4,12 @@ import { DayNavigation } from "@/components/admin/DayNavigation";
 import { AutoRefresh } from "@/components/admin/AutoRefresh";
 import { todayBarcelona } from "@/lib/utils";
 import type { Reserva } from "@/lib/supabase/types";
+import { requireAdmin } from "@/lib/require-admin";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminPage() {
+  await requireAdmin();
   const today = todayBarcelona();
   let reservas: Reserva[] = [];
 

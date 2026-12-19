@@ -4,6 +4,7 @@ import { SearchForm } from "@/components/admin/SearchForm";
 import { formatTime } from "@/lib/utils";
 import Link from "next/link";
 import { todayBarcelona } from "@/lib/utils";
+import { requireAdmin } from "@/lib/require-admin";
 
 export const dynamic = "force-dynamic";
 
@@ -28,6 +29,7 @@ export default async function BuscarPage({
 }: {
   searchParams: { q?: string };
 }) {
+  await requireAdmin();
   const q = (searchParams.q ?? "").trim();
   const today = todayBarcelona();
 

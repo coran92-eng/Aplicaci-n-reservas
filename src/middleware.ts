@@ -43,5 +43,7 @@ export default async function middleware(req: NextRequest) {
 }
 
 export const config = {
-  matcher: ["/((?!api|_next|_vercel|.*\\..*).*)" ],
+  // "/admin/:path*" va aparte para que una ruta del panel con un punto
+  // (p. ej. /admin/dia/2026.12.19) no se salte la comprobación de sesión.
+  matcher: ["/admin/:path*", "/((?!api|_next|_vercel|.*\\..*).*)"],
 };
