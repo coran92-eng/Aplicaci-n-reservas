@@ -7,7 +7,7 @@ import { useTranslations, useLocale } from "next-intl";
 import { useRouter } from "next/navigation";
 import { modificarReserva } from "@/actions/reservas";
 import { nowBarcelona } from "@/lib/utils";
-import { HoraPicker, type EstadoHora } from "@/components/forms/HoraPicker";
+import { HoraPicker, momentoDeHora, type EstadoHora, type Momento } from "@/components/forms/HoraPicker";
 
 function getMonthLabel(year: number, month: number, locale: string) {
   const code = locale === "ca" ? "ca-ES" : locale === "en" ? "en-GB" : "es-ES";
@@ -48,7 +48,7 @@ export function ModificarForm({ token, locale, today, maxDate, closedDates, fran
   const router = useRouter();
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
-  const [horaVista, setHoraVista] = useState<string | null>(null);
+  const [momento, setMomento] = useState<Momento | null>(null);
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -172,9 +172,9 @@ export function ModificarForm({ token, locale, today, maxDate, closedDates, fran
               horas={allSlots}
               estado={estadoHora}
               seleccion={selectedTime}
-              onSelect={setSelectedTime}
-              horaVista={horaVista}
-              onHoraVista={setHoraVista}
+              onSelect={(h) => { setSelectedTime(h); setMomento(momentoDeHora(h)); }}
+              momento={momento}
+              onMomento={setMomento}
               labelledBy="horas-mod-lab"
             />
           ) : (

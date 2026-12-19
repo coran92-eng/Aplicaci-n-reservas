@@ -1,5 +1,6 @@
 "use client";
 
+import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
 
 /**
@@ -8,102 +9,157 @@ import { useTranslations } from "next-intl";
  */
 export type EstadoHora = "libre" | "lleno" | "bloqueada" | "pasada";
 
+/** Mañana, tarde y noche: solo agrupan las horas (decisión de Coran: nada de desayuno, comida o cena). */
+export const MOMENTOS = ["manana", "tarde", "noche"] as const;
+export type Momento = (typeof MOMENTOS)[number];
+
+/** 08:30–12:45 mañana · 13:00–18:45 tarde · 19:00–00:45 noche (las 00:xx, después de la noche) */
+export function momentoDeHora(hora: string): Momento {
+  const [h, m] = hora.slice(0, 5).split(":").map(Number);
+  const min = (h || 0) * 60 + (m || 0);
+  if ((h || 0) < 6) return "noche";
+  if (min < 13 * 60) return "manana";
+  if (min < 19 * 60) return "tarde";
+  return "noche";
+}
+
+// Si la persona aún no ha elegido, se abre la noche y, si no queda, el siguiente con hora.
+const PREFERENCIA: Momento[] = ["noche", "tarde", "manana"];
+
 interface Props {
-  /** Todas las horas del día, en orden (generateTimeSlots): 08:30 … 23:45, 00:00 … 00:45 */
+  /** Todas las horas del día, en orden (generateTimeSlots) */
   horas: string[];
   estado: (hora: string) => EstadoHora;
   seleccion: string | null;
   onSelect: (hora: string) => void;
-  /** La hora en punto que se está mirando ("21"); la guarda el formulario para mantenerla al cambiar de día */
-  horaVista: string | null;
-  onHoraVista: (h: string) => void;
+  /** El momento que ha tocado la persona (lo guarda el formulario: se mantiene al cambiar de día) */
+  momento: Momento | null;
+  onMomento: (m: Momento) => void;
   /** id del título que nombra las horas */
   labelledBy: string;
 }
 
-/** "08" → "8 h"; "21" → "21 h"; "00" → "00 h" */
-export function etiquetaHora(h: string): string {
-  return h === "00" ? "00 h" : `${Number(h)} h`;
-}
-
 /**
- * Primero las horas del día de un vistazo (las llenas, tachadas) y, al tocar una, sus cuartos.
- * Sin desayuno, comida, tarde ni cena: en Corte de Manga se come a cualquier hora.
+ * Las horas agrupadas en mañana, tarde y noche, una fila por hora. Las horas sin mesa se ven
+ * tachadas (que se vea que está lleno, no que falla); las que ya han pasado no salen.
  */
-export function HoraPicker({ horas, estado, seleccion, onSelect, horaVista, onHoraVista, labelledBy }: Props) {
+export function HoraPicker({ horas, estado, seleccion, onSelect, momento, onMomento, labelledBy }: Props) {
   const t = useTranslations("form");
+  const tabs = useRef<(HTMLButtonElement | null)[]>([]);
 
-  // Agrupa por hora en punto, en el orden del día (las 00 van al final). Las que ya han pasado no salen.
-  const grupos: { h: string; cuartos: ({ hora: string; e: EstadoHora } | null)[]; libre: boolean }[] = [];
-  for (const hora of horas) {
-    const e = estado(hora);
-    if (e === "pasada") continue;
-    const h = hora.slice(0, 2);
-    let g = grupos[grupos.length - 1];
-    if (!g || g.h !== h) {
-      g = { h, cuartos: [null, null, null, null], libre: false };
-      grupos.push(g);
+  const momentos = MOMENTOS.map((m) => {
+    const quedan = horas
+      .filter((h) => momentoDeHora(h) === m)
+      .map((h) => ({ h, e: estado(h) }))
+      .filter((x) => x.e !== "pasada");
+    const libres = quedan.filter((x) => x.e === "libre").map((x) => x.h);
+    let resumen: ReactNode;
+    let completo = false;
+    // de la primera a la última hora con mesa; en pantallas muy estrechas parte la línea tras el guion
+    if (libres.length) resumen = libres.length === 1 ? libres[0] : <>{libres[0]}–<wbr />{libres[libres.length - 1]}</>;
+    else if (!quedan.length) resumen = "—";
+    else if (quedan.some((x) => x.e === "lleno")) {
+      resumen = t("momento_completo");
+      completo = true;
+    } else resumen = t("momento_no_disponible");
+    return { m, quedan, libres, resumen, completo };
+  });
+
+  const conHora = momentos.filter((x) => x.libres.length > 0).map((x) => x.m);
+  const activo = (momento && conHora.includes(momento) ? momento : null) ?? PREFERENCIA.find((m) => conHora.includes(m)) ?? null;
+  const actual = momentos.find((x) => x.m === activo);
+
+  // Una fila por hora, cuatro columnas (:00 :15 :30 :45): las 21:15 siempre caen bajo las 20:15.
+  // Las filas sin ninguna hora libre se ven más bajas: dicen «esto está lleno» sin ocupar media pantalla.
+  const filas: { clave: string; celdas: ({ h: string; e: EstadoHora } | null)[] }[] = [];
+  for (const x of actual?.quedan ?? []) {
+    const clave = x.h.slice(0, 2);
+    let fila = filas[filas.length - 1];
+    if (!fila || fila.clave !== clave) {
+      fila = { clave, celdas: [null, null, null, null] };
+      filas.push(fila);
     }
-    g.cuartos[Math.min(3, Math.floor(Number(hora.slice(3, 5)) / 15))] = { hora, e };
-    if (e === "libre") g.libre = true;
+    fila.celdas[Math.min(3, Math.floor(Number(x.h.slice(3, 5)) / 15))] = x;
+  }
+  const filaLlena = (f: (typeof filas)[number]) => !f.celdas.some((c) => c?.e === "libre");
+
+  // Flechas, Inicio y Fin entre los momentos que tienen hora (pestañas accesibles con teclado)
+  function teclas(e: KeyboardEvent<HTMLButtonElement>, m: Momento) {
+    const i = conHora.indexOf(m);
+    let j = -1;
+    if (e.key === "ArrowRight") j = (i + 1) % conHora.length;
+    else if (e.key === "ArrowLeft") j = (i - 1 + conHora.length) % conHora.length;
+    else if (e.key === "Home") j = 0;
+    else if (e.key === "End") j = conHora.length - 1;
+    if (j < 0 || i < 0) return;
+    e.preventDefault();
+    const sig = conHora[j];
+    onMomento(sig);
+    tabs.current[MOMENTOS.indexOf(sig)]?.focus();
   }
 
-  const vista = grupos.find((g) => g.h === horaVista && g.libre) ?? null;
+  const panel = `${labelledBy}-panel`;
 
   return (
     <div>
-      <div className="cdm-hours" role="group" aria-labelledby={labelledBy}>
-        {grupos.map((g) =>
-          g.libre ? (
+      <div className="cdm-moments" role="tablist" aria-label={t("momento_grupo")}>
+        {momentos.map((x, i) => {
+          const on = x.m === activo;
+          return (
             <button
-              key={g.h}
+              key={x.m}
+              ref={(el) => { tabs.current[i] = el; }}
               type="button"
-              onClick={() => onHoraVista(g.h)}
-              aria-pressed={vista?.h === g.h}
-              aria-controls={`${labelledBy}-cuartos`}
-              className={`cdm-pick ${vista?.h === g.h ? "is-open" : ""}`}
+              role="tab"
+              id={`${panel}-${x.m}`}
+              aria-selected={on}
+              aria-controls={panel}
+              tabIndex={on ? 0 : -1}
+              disabled={!x.libres.length}
+              onClick={() => onMomento(x.m)}
+              onKeyDown={(e) => teclas(e, x.m)}
+              className={["cdm-moment", on ? "is-on" : "", x.completo ? "is-full" : ""].filter(Boolean).join(" ")}
             >
-              {etiquetaHora(g.h)}
+              <b>{t(`momento_${x.m}`)}</b>
+              <small>{x.resumen}</small>
             </button>
-          ) : (
-            // sin ninguna mesa libre en toda la hora: tachada, para que se vea que está lleno (no es un error)
-            <span key={g.h} className="cdm-pick is-off" aria-hidden="true">
-              {etiquetaHora(g.h)}
-            </span>
-          ),
-        )}
+          );
+        })}
       </div>
 
-      <div id={`${labelledBy}-cuartos`} className="cdm-quarters" aria-live="polite">
-        {vista ? (
-          <div className="cdm-slots" role="group" aria-label={`${t("cuartos")}, ${etiquetaHora(vista.h)}`}>
-            {vista.cuartos.map((c, k) => {
-              if (!c) return <span key={k} className="cdm-gap" aria-hidden="true" />;
-              if (c.e !== "libre") {
+      {actual && (
+        <div id={panel} role="tabpanel" aria-labelledby={`${panel}-${actual.m}`}>
+          <div className="cdm-slots" role="group" aria-labelledby={labelledBy}>
+            {filas.flatMap((fila) => {
+              const baja = filaLlena(fila) ? " is-low" : "";
+              return fila.celdas.map((c, k) => {
+                if (!c) return <span key={`${fila.clave}-${k}`} className={`cdm-gap${baja}`} aria-hidden="true" />;
+                if (c.e !== "libre") {
+                  return (
+                    <span key={c.h} className={`cdm-pick is-off${baja}`} aria-hidden="true">
+                      {c.h}
+                    </span>
+                  );
+                }
                 return (
-                  <span key={c.hora} className="cdm-pick is-off" aria-hidden="true">
-                    {c.hora}
-                  </span>
+                  <button
+                    key={c.h}
+                    type="button"
+                    onClick={() => onSelect(c.h)}
+                    aria-pressed={seleccion === c.h}
+                    className={`cdm-pick ${seleccion === c.h ? "is-on" : ""}`}
+                  >
+                    {c.h}
+                  </button>
                 );
-              }
-              return (
-                <button
-                  key={c.hora}
-                  type="button"
-                  onClick={() => onSelect(c.hora)}
-                  aria-pressed={seleccion === c.hora}
-                  className={`cdm-pick ${seleccion === c.hora ? "is-on" : ""}`}
-                >
-                  {c.hora}
-                </button>
-              );
+              });
             })}
           </div>
-        ) : (
-          <p className="cdm-hint cdm-quarters-hint">{t("elige_hora")}</p>
-        )}
-        {vista?.h === "00" && <p className="cdm-hint" style={{ marginTop: 8 }}>{t("midnight_note")}</p>}
-      </div>
+          {actual.libres.some((h) => h.startsWith("00:")) && (
+            <p className="cdm-hint" style={{ marginTop: 10 }}>{t("midnight_note")}</p>
+          )}
+        </div>
+      )}
     </div>
   );
 }
