@@ -4,7 +4,8 @@ import { InterruptorOpinion } from "@/components/admin/InterruptorOpinion";
 import { correoOpinionActivo, leerCopiaMuestra, leerUltimaPasada } from "@/lib/resenas-db";
 
 // Correo de opinión y QR de las mesas: lo que ha pasado en los últimos 30 días.
-// Para ver si funciona, compáralo cada semana con las opiniones nuevas de la ficha de Google.
+// Para ver si funciona, compáralo cada semana con las opiniones nuevas de Google y de Tripadvisor
+// (los QR mandan a Tripadvisor los móviles en otros idiomas: src/lib/idioma-resena.ts).
 
 const ORIGEN_QR: Record<string, string> = {
   mesa: "QR de las mesas",
@@ -121,7 +122,8 @@ export async function OpinionesPanel() {
       )}
 
       <p className="text-[11px] text-gray-400 leading-relaxed">
-        Un clic no es una opinión publicada: compáralo cada semana con las opiniones nuevas de la ficha de Google.
+        Un clic no es una opinión publicada: compáralo cada semana con las opiniones nuevas de Google y de Tripadvisor.
+        Los QR llevan a Google si el móvil está en castellano, catalán, gallego o euskera, y a Tripadvisor si está en otro idioma.
         Algunos antivirus de empresa abren los enlaces solos, así que el porcentaje puede salir algo alto.
       </p>
 
