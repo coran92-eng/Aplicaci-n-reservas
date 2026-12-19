@@ -606,30 +606,55 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
 function DondeSentar({ data, esHoy }: { data: PlanningData; esHoy: boolean }) {
   const router = useRouter();
   const [personas, setPersonas] = useState(2);
-  const [hora, setHora] = useState(esHoy ? "" : "20:00");
-  const [res, setRes] = useState<{ hora: string; sitios: SitioLibre[] } | null>(null);
+  const [hora, setHora] = useState("20:00"); // solo para otros días; hoy se busca «ahora» o a la hora elegida
+  // ahora: la búsqueda es para quien está en la puerta (solo entonces se puede sentar desde aquí)
+  const [res, setRes] = useState<{ hora: string; sitios: SitioLibre[]; personas: number; ahora: boolean } | null>(null);
   const [cargando, setCargando] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
-  async function buscar() {
+  async function buscar(p: number, h: string | null) {
     setCargando(true);
     setMsg(null);
-    const r = await buscarDondeSentar(data.fecha, personas, hora || undefined);
-    setCargando(false);
-    if (r.ok) setRes({ hora: r.hora, sitios: r.sitios });
-    else setMsg("No se pudo buscar.");
+    setRes(null);
+    try {
+      const r = await buscarDondeSentar(data.fecha, p, h ?? undefined);
+      if (r.ok) setRes({ hora: r.hora, sitios: r.sitios, personas: p, ahora: h === null });
+      else setMsg("No se pudo buscar.");
+    } catch {
+      setMsg("No se pudo buscar. Prueba otra vez.");
+    } finally {
+      setCargando(false);
+    }
+  }
+
+  /** Hoy, tocar el número ya busca mesa para ahora: entran por la puerta, dos toques y sentados. */
+  function elegir(p: number) {
+    setPersonas(p);
+    if (esHoy) buscar(p, null);
+    else setRes(null);
+  }
+
+  /** Con − y + (grupos de más de 6) solo cambia el número; se busca con «Ahora · buscar mesa». */
+  function cambiar(d: number) {
+    setPersonas((p) => Math.min(18, Math.max(1, p + d)));
+    setRes(null);
   }
 
   async function sentar(s: SitioLibre) {
     if (!res) return;
     setCargando(true);
-    const r = await sentarSinReserva({ fecha: data.fecha, hora: res.hora, personas, mesas: s.mesas });
-    setCargando(false);
-    if (r.ok) {
-      setMsg(`Sentados en ${s.nombre}.`);
-      setRes(null);
-      router.refresh();
-    } else setMsg("No se pudo guardar.");
+    try {
+      const r = await sentarSinReserva({ fecha: data.fecha, hora: res.hora, personas: res.personas, mesas: s.mesas });
+      if (r.ok) {
+        setMsg(`Sentados en ${s.nombre}.`);
+        setRes(null);
+        router.refresh();
+      } else setMsg("No se pudo guardar.");
+    } catch {
+      setMsg("No se pudo guardar. Prueba otra vez.");
+    } finally {
+      setCargando(false);
+    }
   }
 
   return (
@@ -637,25 +662,68 @@ function DondeSentar({ data, esHoy }: { data: PlanningData; esHoy: boolean }) {
       <p className="flex items-center gap-2 font-semibold mb-2">
         <Armchair className="h-4 w-4" /> ¿Dónde siento a…?
       </p>
-      <div className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Cuántas personas son">
+        {[1, 2, 3, 4, 5, 6].map((n) => (
+          <button
+            key={n}
+            type="button"
+            onClick={() => elegir(n)}
+            disabled={cargando}
+            aria-pressed={personas === n}
+            className={`h-11 min-w-11 rounded-lg border px-3 text-base font-semibold ${
+              personas === n ? "border-gray-900 bg-gray-900 text-white" : "border-gray-200 bg-white text-gray-900"
+            }`}
+          >
+            {n}
+          </button>
+        ))}
         <div className="flex items-center rounded-lg border border-gray-200">
-          <button className="px-3 py-2 text-lg" onClick={() => setPersonas((p) => Math.max(1, p - 1))} aria-label="Una persona menos">−</button>
+          <button type="button" className="h-11 px-3 text-lg" onClick={() => cambiar(-1)} aria-label="Una persona menos">−</button>
           <span className="w-16 text-center text-sm">{personas} pers.</span>
-          <button className="px-3 py-2 text-lg" onClick={() => setPersonas((p) => Math.min(18, p + 1))} aria-label="Una persona más">+</button>
+          <button type="button" className="h-11 px-3 text-lg" onClick={() => cambiar(1)} aria-label="Una persona más">+</button>
         </div>
-        <select value={hora} onChange={(e) => setHora(e.target.value)} className="rounded-lg border border-gray-200 px-2 py-2 text-sm">
-          {esHoy && <option value="">Ahora</option>}
-          {data.slots.map((s) => (
-            <option key={s} value={s}>{s}</option>
-          ))}
-        </select>
-        <button type="button" className={BTN_MAIN} onClick={buscar} disabled={cargando}>Buscar mesa</button>
       </div>
+      {esHoy ? (
+        <div className="mt-3 flex flex-wrap items-center gap-3">
+          <button type="button" className={`${BTN_MAIN} text-base`} onClick={() => buscar(personas, null)} disabled={cargando}>
+            Ahora · buscar mesa
+          </button>
+          <label className="flex items-center gap-2 text-sm text-gray-600">
+            o para más tarde
+            <select
+              value=""
+              onChange={(e) => e.target.value && buscar(personas, e.target.value)}
+              disabled={cargando}
+              className="rounded-lg border border-gray-200 bg-white px-2 py-2 text-sm"
+            >
+              <option value="">elegir hora…</option>
+              {data.slots.map((s) => (
+                <option key={s} value={s}>{s}</option>
+              ))}
+            </select>
+          </label>
+        </div>
+      ) : (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <select value={hora} onChange={(e) => setHora(e.target.value)} className="rounded-lg border border-gray-200 px-2 py-2 text-sm">
+            {data.slots.map((s) => (
+              <option key={s} value={s}>{s}</option>
+            ))}
+          </select>
+          <button type="button" className={BTN_MAIN} onClick={() => buscar(personas, hora)} disabled={cargando}>Buscar mesa</button>
+        </div>
+      )}
+      {cargando && <p className="mt-2 text-sm text-gray-500">Buscando…</p>}
       {msg && <p className="mt-2 text-sm text-gray-700">{msg}</p>}
-      {res && (
-        <div className="mt-2">
+      {res && !cargando && (
+        <div className="mt-3">
+          <p className="mb-2 text-sm font-medium text-gray-800">
+            {res.ahora ? `Ahora (${res.hora}), para ${res.personas}:` : `A las ${res.hora}, para ${res.personas}:`}
+          </p>
           {res.sitios.length === 0 ? (
-            <p className="text-sm text-red-700">A las {res.hora} no hay mesa para {personas}.</p>
+            <p className="text-sm text-red-700">
+              {res.ahora ? `Ahora no hay mesa para ${res.personas}.` : `A las ${res.hora} no hay mesa para ${res.personas}.`}
+            </p>
           ) : (
             <ul className="space-y-2">
               {res.sitios.map((s) => (
@@ -667,10 +735,15 @@ function DondeSentar({ data, esHoy }: { data: PlanningData; esHoy: boolean }) {
                       {!s.completo && " (poco rato)"}
                     </span>
                   </span>
-                  <button type="button" className={BTN} onClick={() => sentar(s)} disabled={cargando}>Sentar aquí</button>
+                  {res.ahora && (
+                    <button type="button" className={BTN} onClick={() => sentar(s)} disabled={cargando}>Sentar aquí</button>
+                  )}
                 </li>
               ))}
             </ul>
+          )}
+          {!res.ahora && res.sitios.length > 0 && (
+            <p className="mt-2 text-xs text-gray-500">Es para ver el hueco. Para guardarla, «Apuntar reserva».</p>
           )}
         </div>
       )}
