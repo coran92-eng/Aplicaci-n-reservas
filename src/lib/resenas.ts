@@ -2,7 +2,10 @@
 // Sin imports de servidor: lo usa también src/lib/emails.ts.
 import { APP_URL } from "./app-url";
 
-/** Dónde se deja la opinión. Castellano y catalán → Google; inglés → Tripadvisor (los turistas). */
+/**
+ * Dónde se deja la opinión. Correo: castellano y catalán → Google; inglés → Tripadvisor (los turistas).
+ * QR del local: según el idioma del móvil (src/lib/idioma-resena.ts).
+ */
 export const REVIEW_LINKS = {
   google: "https://g.page/r/CZZG6A_4F2M3EBM/review",
   tripadvisor: "https://www.tripadvisor.com/UserReviewEdit-g187497-d27965041-Corte_de_Manga-Barcelona_Catalonia.html",
