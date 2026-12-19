@@ -16,6 +16,7 @@ import { requireAdmin, isAdmin } from "@/lib/require-admin";
 import { sendPushToAll } from "@/lib/push";
 import { sendConfirmationWhatsApp, sendPendingWhatsApp } from "@/lib/whatsapp";
 import { todayBarcelona, nowBarcelona, generateTimeSlots } from "@/lib/utils";
+import { cabeReserva, horasConMesaDia } from "@/lib/motor-db";
 import { headers } from "next/headers";
 import type {
   Reserva,
@@ -167,6 +168,12 @@ export async function createReserva(
     if (total + data.personas > topePersonas) {
       return { ok: false, error: "franja_bloqueada", field: "hora" };
     }
+  }
+
+  // Motor de reservas: solo se acepta si hay mesa para el grupo a esa hora (contando TheFork).
+  // null = el motor no se aplica (apagado, grupo más grande que cualquier mesa o error): se sigue igual.
+  if ((await cabeReserva(data.fecha, data.hora, data.personas)) === false) {
+    return { ok: false, error: "franja_bloqueada", field: "hora" };
   }
 
   const id = randomUUID();
@@ -793,6 +800,10 @@ export async function modificarReserva(
       .reduce((sum: number, r: { personas: number }) => sum + r.personas, 0);
     if (total + reserva.personas > topePersonas) return { ok: false, error: "franja_bloqueada" };
   }
+  // Motor de reservas: ¿hay mesa a la hora nueva? (sin contar esta misma reserva)
+  if ((await cabeReserva(updates.fecha, horaHHMM, reserva.personas, reserva.id)) === false) {
+    return { ok: false, error: "franja_bloqueada" };
+  }
   const newToken = randomUUID();
   const [fy, fm, fd] = updates.fecha.split("-").map(Number);
   const newExpiry = new Date(Date.UTC(fy, fm - 1, fd + 7)).toISOString();
@@ -888,7 +899,7 @@ export async function getAvailableSlots(
   const now = nowBarcelona();
   const nowMins = fecha === today ? now.getHours() * 60 + now.getMinutes() : -1;
 
-  return generateTimeSlots().filter((slot) => {
+  const libres = generateTimeSlots().filter((slot) => {
     if (blocked.has(slot)) return false;
     const [hh, mm] = slot.split(":").map(Number);
     if (nowMins >= 0 && hh !== 0 && hh * 60 + mm - nowMins < 15) return false;
@@ -898,4 +909,8 @@ export async function getAvailableSlots(
     }
     return true;
   });
+
+  // Motor de reservas: de esas, solo las horas en las que hay mesa para el grupo.
+  const conMesa = await horasConMesaDia(fecha, personas, libres);
+  return conMesa ?? libres;
 }

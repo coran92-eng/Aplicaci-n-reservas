@@ -94,7 +94,9 @@ export async function pasadaResenas(request: Request, pasada: PasadaResenas): Pr
     const hhmm = r.hora.slice(0, 5);
     return hhmm >= "06:00" && hhmm < CORTE_MISMO_DIA && ahora - aMinutos(hhmm) >= MIN_DESDE_INICIO;
   };
-  const conEmail = (r: Fila) => !!r.email && emailValido(r.email);
+  // Los «sin reserva» llevan una dirección interna inventada (walkin-…@internal.local): a esos no se escribe
+  const conEmail = (r: Fila) =>
+    !!r.email && emailValido(r.email) && !r.email.trim().toLowerCase().endsWith("@internal.local");
   const candidatas = filas.filter((r) => yaTerminada(r) && conEmail(r));
 
   // Una por email en cada pasada (quien reservó dos veces recibe uno, por la última reserva)

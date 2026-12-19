@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { CalendarDays, Clock, Map, Search, Settings, ClipboardList } from "lucide-react";
+import { CalendarDays, Clock, LayoutGrid, Search, Settings, ClipboardList } from "lucide-react";
 import { PendingBadge } from "./PendingBadge";
 import { cn } from "@/lib/utils";
 
@@ -19,9 +19,9 @@ const tabs = [
     badge: true,
   },
   {
-    label: "Mapa",
-    href: "/admin/mapa",
-    icon: Map,
+    label: "Planning",
+    href: "/admin/planning",
+    icon: LayoutGrid,
   },
   {
     label: "Buscar",

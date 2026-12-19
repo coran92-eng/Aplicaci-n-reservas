@@ -1,0 +1,222 @@
+"use server";
+
+import { randomUUID } from "crypto";
+import { revalidatePath } from "next/cache";
+import { createServiceClient } from "@/lib/supabase/server";
+import { requireAdmin } from "@/lib/require-admin";
+import { nowBarcelona, todayBarcelona } from "@/lib/utils";
+import { cargarDia, horasConMesaDia } from "@/lib/motor-db";
+import {
+  asignar,
+  dondeSentar,
+  duracionPorHora,
+  hhmm,
+  minutos,
+  nombreOpcion,
+  MESAS_ARRIBA,
+  MESAS_BAJA,
+} from "@/lib/motor";
+
+const FECHA_RE = /^\d{4}-\d{2}-\d{2}$/;
+const HORA_RE = /^\d{2}:\d{2}$/;
+const MESAS_VALIDAS = new Set([...MESAS_BAJA, ...MESAS_ARRIBA]);
+
+function personasValidas(p: unknown): p is number {
+  return typeof p === "number" && Number.isInteger(p) && p >= 1 && p <= 60;
+}
+
+/** Reserva online: horas del día en las que hay mesa para ese grupo (null = el motor no se aplica). */
+export async function getHorasConMesa(fecha: string, personas: number): Promise<string[] | null> {
+  if (!FECHA_RE.test(fecha) || !personasValidas(personas)) return null;
+  return horasConMesaDia(fecha, personas);
+}
+
+function refrescar() {
+  revalidatePath("/admin/planning", "layout");
+  revalidatePath("/admin", "layout");
+}
+
+/** Fija a mano las mesas de una reserva (null = que la coloque el motor). */
+export async function fijarMesas(input: {
+  tipo: "app" | "externa";
+  id: string;
+  mesas: string[] | null;
+}): Promise<{ ok: boolean; error?: string }> {
+  await requireAdmin();
+  const mesas = input.mesas && input.mesas.length ? input.mesas : null;
+  if (mesas && !mesas.every((m) => MESAS_VALIDAS.has(m))) return { ok: false, error: "mesa_desconocida" };
+  const sc = createServiceClient();
+  const tabla = input.tipo === "app" ? "reservas" : "reservas_externas";
+  const { error } = await sc.from(tabla).update({ mesas_fijadas: mesas }).eq("id", input.id);
+  if (error) return { ok: false, error: error.message };
+  refrescar();
+  return { ok: true };
+}
+
+/** Reserva de TheFork (u otra que no entra por la app) metida a mano en el planning. */
+export async function crearReservaExterna(input: {
+  fecha: string;
+  hora: string;
+  personas: number;
+  nombre: string;
+  notas?: string;
+  telefono?: string;
+  fuente?: "thefork" | "telefono" | "otra";
+}): Promise<{ ok: boolean; error?: string }> {
+  await requireAdmin();
+  if (!FECHA_RE.test(input.fecha) || !HORA_RE.test(input.hora) || !personasValidas(input.personas)) {
+    return { ok: false, error: "datos" };
+  }
+  const sc = createServiceClient();
+  const { error } = await sc.from("reservas_externas").insert({
+    fuente: input.fuente ?? "thefork",
+    fecha: input.fecha,
+    hora: input.hora + ":00",
+    personas: input.personas,
+    nombre: input.nombre.trim().slice(0, 120),
+    notas: input.notas?.trim().slice(0, 500) || null,
+    telefono: input.telefono?.trim().slice(0, 40) || null,
+    estado: "confirmada",
+  });
+  if (error) return { ok: false, error: error.message };
+  refrescar();
+  return { ok: true };
+}
+
+export async function cambiarEstadoExterna(
+  id: string,
+  estado: "confirmada" | "cancelada" | "llegado" | "no_show",
+): Promise<{ ok: boolean; error?: string }> {
+  await requireAdmin();
+  const sc = createServiceClient();
+  const { error } = await sc
+    .from("reservas_externas")
+    .update({ estado, updated_at: new Date().toISOString() })
+    .eq("id", id);
+  if (error) return { ok: false, error: error.message };
+  refrescar();
+  return { ok: true };
+}
+
+/** Abre o cierra la planta de arriba para un día. */
+export async function setPlantaArriba(fecha: string, abierta: boolean): Promise<{ ok: boolean; error?: string }> {
+  await requireAdmin();
+  if (!FECHA_RE.test(fecha)) return { ok: false, error: "fecha" };
+  const sc = createServiceClient();
+  const { data } = await sc.from("configuracion").select("valor").eq("clave", "planta_arriba_fechas").maybeSingle();
+  const hoy = todayBarcelona();
+  const actuales = Array.isArray(data?.valor) ? (data!.valor as string[]) : [];
+  const set = new Set(actuales.filter((f) => typeof f === "string" && f >= hoy)); // se olvidan los días pasados
+  if (abierta) set.add(fecha);
+  else set.delete(fecha);
+  const { error } = await sc
+    .from("configuracion")
+    .upsert({ clave: "planta_arriba_fechas", valor: [...set].sort(), updated_at: new Date().toISOString() });
+  if (error) return { ok: false, error: error.message };
+  refrescar();
+  return { ok: true };
+}
+
+export interface SitioLibre {
+  opcionId: string;
+  nombre: string;
+  mesas: string[];
+  max: number;
+  /** "HH:MM" en que llega la siguiente reserva a esas mesas; null = libre el resto del día */
+  libreHasta: string | null;
+  /** Si le da tiempo a la duración normal de ese servicio */
+  completo: boolean;
+}
+
+/** ¿Dónde siento a un grupo que entra ahora (o a la hora dada)? */
+export async function buscarDondeSentar(
+  fecha: string,
+  personas: number,
+  hora?: string,
+): Promise<{ ok: true; hora: string; sitios: SitioLibre[] } | { ok: false; error: string }> {
+  await requireAdmin();
+  if (!FECHA_RE.test(fecha) || !personasValidas(personas)) return { ok: false, error: "datos" };
+  let h = hora && HORA_RE.test(hora) ? hora : null;
+  if (!h) {
+    const n = nowBarcelona();
+    const m = n.getHours() * 60 + n.getMinutes();
+    h = hhmm(Math.floor(m / 5) * 5);
+  }
+  const dia = await cargarDia(fecha);
+  const duracion = duracionPorHora(h, dia.cfg.duraciones);
+  const ahora = minutos(h);
+  const base = asignar(dia.reservas, dia.opciones);
+  const sitios = dondeSentar(dia.reservas, ahora, personas, duracion, dia.opciones, base).map((d) => ({
+    opcionId: d.opcion.id,
+    nombre: nombreOpcion(d.opcion),
+    mesas: d.opcion.mesas,
+    max: d.opcion.max,
+    libreHasta: d.libreHasta === null ? null : hhmm(d.libreHasta),
+    completo: d.libreHasta === null || d.libreHasta - ahora >= duracion,
+  }));
+  return { ok: true, hora: h, sitios };
+}
+
+/** Sienta a un grupo sin reserva en esas mesas: queda apuntado como «sin reserva» y llegado. */
+export async function sentarSinReserva(input: {
+  fecha: string;
+  hora: string;
+  personas: number;
+  mesas: string[];
+}): Promise<{ ok: boolean; error?: string }> {
+  await requireAdmin();
+  if (!FECHA_RE.test(input.fecha) || !HORA_RE.test(input.hora) || !personasValidas(input.personas)) {
+    return { ok: false, error: "datos" };
+  }
+  if (!input.mesas.length || !input.mesas.every((m) => MESAS_VALIDAS.has(m))) return { ok: false, error: "mesa_desconocida" };
+  const sc = createServiceClient();
+  const id = randomUUID();
+  const [y, mo, d] = input.fecha.split("-").map(Number);
+  const fila = {
+    id,
+    cancel_token: randomUUID(),
+    cancel_token_expires_at: new Date(Date.UTC(y, mo - 1, d + 7)).toISOString(),
+    nombre: "Sin reserva",
+    apellido: `· mesa ${input.mesas.join("+")}`,
+    telefono: "",
+    email: `walkin-${id}@internal.local`,
+    fecha: input.fecha,
+    hora: input.hora + ":00",
+    personas: input.personas,
+    estado: "llegado" as const,
+    idioma: "es" as const,
+    mesas_fijadas: input.mesas,
+  };
+  const { error } = await sc.from("reservas").insert(fila);
+  if (error) return { ok: false, error: error.message };
+  refrescar();
+  return { ok: true };
+}
+
+const AJUSTES_MOTOR = new Set([
+  "duracion_desayuno_min",
+  "duracion_comida_min",
+  "duracion_tarde_min",
+  "duracion_cena_min",
+  "duracion_noche_min",
+  "motor_bloqueo_activo",
+]);
+
+/** Guarda un ajuste del motor (crea la fila si aún no existe). */
+export async function guardarAjusteMotor(clave: string, valor: number | boolean): Promise<{ ok: boolean; error?: string }> {
+  await requireAdmin();
+  if (!AJUSTES_MOTOR.has(clave)) return { ok: false, error: "clave" };
+  if (clave === "motor_bloqueo_activo") {
+    if (typeof valor !== "boolean") return { ok: false, error: "valor" };
+  } else if (typeof valor !== "number" || !Number.isInteger(valor) || valor < 15 || valor > 600) {
+    return { ok: false, error: "valor" };
+  }
+  const sc = createServiceClient();
+  const { error } = await sc
+    .from("configuracion")
+    .upsert({ clave, valor, updated_at: new Date().toISOString() }, { onConflict: "clave" });
+  if (error) return { ok: false, error: error.message };
+  revalidatePath("/admin/ajustes");
+  refrescar();
+  return { ok: true };
+}
