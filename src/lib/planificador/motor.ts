@@ -267,6 +267,102 @@ export function cabe(args: {
   return s[0] ?? null;
 }
 
+// ── «¿Dónde los siento?» (camareros: walk-in o llamada) ──────────────────
+
+/**
+ * Hasta cuándo están libres unas mesas a partir de un momento.
+ * null = alguna está ocupada en ese momento; Infinity = no tiene nada después.
+ */
+export function libreHasta(
+  unidades: string[],
+  ocupaciones: Ocupacion[],
+  desde: number,
+  excluirReservaId?: string,
+): number | null {
+  let hasta = Number.POSITIVE_INFINITY;
+  for (const o of ocupaciones) {
+    if (o.reservaId === excluirReservaId) continue;
+    if (!o.unidades.some((u) => unidades.includes(u))) continue;
+    if (o.inicio <= desde && o.fin > desde) return null;
+    if (o.inicio > desde) hasta = Math.min(hasta, o.inicio);
+  }
+  return hasta;
+}
+
+export interface Sitio extends Sugerencia {
+  /** Minuto absoluto en que llega la siguiente reserva a esas mesas (Infinity = ninguna). */
+  libreHasta: number;
+  /** true si caben la duración completa del servicio. */
+  completo: boolean;
+}
+
+/**
+ * Para un grupo que llega (o llama): primero los sitios donde caben la duración
+ * completa; después, los que están libres ahora pero tienen una reserva más tarde
+ * («libre hasta 21:00, 45 min»), por si el grupo va a estar poco rato.
+ */
+export function dondeSentar(args: {
+  sala: Sala;
+  ocupaciones: Ocupacion[];
+  personas: number;
+  inicio: number;
+  duracionMin?: number;
+  zonasAbiertas?: Iterable<string>;
+  servicios?: ServicioCfg[];
+  /** Mínimo de minutos libres para ofrecer un sitio «corto». */
+  minutosMinimos?: number;
+  max?: number;
+}): { completos: Sitio[]; cortos: Sitio[] } {
+  const { sala, ocupaciones, personas, inicio } = args;
+  const dur = args.duracionMin ?? duracionPorDefecto(horaLocal(inicio), args.servicios);
+  const max = args.max ?? 3;
+  const minimo = args.minutosMinimos ?? 45;
+
+  const completos: Sitio[] = sugerir({
+    sala,
+    ocupaciones,
+    personas,
+    inicio,
+    fin: inicio + dur,
+    zonasAbiertas: args.zonasAbiertas,
+    max,
+  }).map((s) => {
+    const hasta = libreHasta(s.opcion.unidades, ocupaciones, inicio) ?? inicio + dur;
+    const motivos = [...s.motivos];
+    if (Number.isFinite(hasta)) motivos.push(`Libre hasta las ${horaLocal(hasta)}`);
+    return { ...s, motivos, libreHasta: hasta, completo: true };
+  });
+
+  const cortos: Sitio[] = opciones(sala, args.zonasAbiertas)
+    .filter((o) => o.capMin <= personas && personas <= o.capMax)
+    .map((o) => ({ o, hasta: libreHasta(o.unidades, ocupaciones, inicio) }))
+    .filter((x): x is { o: Opcion; hasta: number } =>
+      x.hasta !== null && x.hasta < inicio + dur && x.hasta - inicio >= minimo,
+    )
+    .sort(
+      (a, b) =>
+        b.hasta - a.hasta ||
+        a.o.capMax - personas - (b.o.capMax - personas) ||
+        a.o.unidades.length - b.o.unidades.length,
+    )
+    .slice(0, max)
+    .map(({ o, hasta }) => {
+      const min = hasta - inicio;
+      const h = Math.floor(min / 60);
+      const resto = min % 60;
+      const tiempo = h > 0 ? `${h} h${resto ? ` ${resto} min` : ""}` : `${min} min`;
+      return {
+        opcion: o,
+        puntuacion: Number.POSITIVE_INFINITY,
+        motivos: [`Solo hasta las ${horaLocal(hasta)} (${tiempo}): hay otra reserva`],
+        libreHasta: hasta,
+        completo: false,
+      };
+    });
+
+  return { completos, cortos };
+}
+
 // ── Control de calidad ───────────────────────────────────────────────────
 
 /** Pares de reservas que comparten mesa a la vez (no debería pasar nunca). */

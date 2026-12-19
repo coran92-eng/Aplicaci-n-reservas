@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   cabe,
   conflictos,
+  dondeSentar,
   duracionPorDefecto,
   horaLocal,
   huecos,
@@ -168,5 +169,54 @@ describe("huecos por franja", () => {
     const ocup = [ocupa("a", ["m7a", "m7b"], "21:00")];
     expect(cabe({ sala: SALA, ocupaciones: ocup, personas: 6, inicio: t("21:30"), zonasAbiertas: SOLO_BAJA })?.opcion.id).toBe("c-1-2");
     expect(cabe({ sala: SALA, ocupaciones: ocup, personas: 15, inicio: t("21:30"), zonasAbiertas: SOLO_BAJA })).toBeNull();
+  });
+});
+
+describe("¿dónde los siento? (camareros)", () => {
+  it("una pareja que entra ahora: mesa de la punta y hasta cuándo está libre", () => {
+    const ocup = [ocupa("r", ["m1"], "23:00")];
+    const r = dondeSentar({ sala: SALA, ocupaciones: ocup, personas: 2, inicio: t("20:00"), zonasAbiertas: SOLO_BAJA });
+    // 20:00 + 2h15 = 22:15: la mesa 1 vale, y avisa de que a las 23:00 llega otra reserva
+    expect(r.completos[0].opcion.id).toBe("m1");
+    expect(r.completos[0].completo).toBe(true);
+    expect(horaLocal(r.completos[0].libreHasta)).toBe("23:00");
+    expect(r.completos[0].motivos).toContain("Libre hasta las 23:00");
+    // Si se quedan más (cena larga de 3h30), la mesa 1 ya no sirve entera: va a la 2,
+    // pegada a la que estará ocupada, y deja la fila 3–6 libre para juntar
+    const larga = dondeSentar({ sala: SALA, ocupaciones: ocup, personas: 2, inicio: t("20:00"), duracionMin: 210, zonasAbiertas: SOLO_BAJA });
+    expect(larga.completos[0].opcion.id).toBe("m2");
+  });
+
+  it("6 personas a las 20:15 con todo lleno: ofrece la mesa 7 hasta las 21:00", () => {
+    const ocup = [
+      ocupa("fila", ["m1", "m2", "m3", "m4", "m5", "m6"], "19:30"),
+      ocupa("grupo", ["m7a", "m7b"], "21:00"),
+    ];
+    const r = dondeSentar({ sala: SALA, ocupaciones: ocup, personas: 6, inicio: t("20:15"), zonasAbiertas: SOLO_BAJA });
+    expect(r.completos).toHaveLength(0);
+    expect(r.cortos[0].opcion.id).toBe("c-7");
+    expect(horaLocal(r.cortos[0].libreHasta)).toBe("21:00");
+    expect(r.cortos[0].motivos[0]).toMatch(/Solo hasta las 21:00 \(45 min\)/);
+  });
+
+  it("con arriba abierto, el mismo grupo tiene sitio completo en la mesa 8", () => {
+    const ocup = [
+      ocupa("fila", ["m1", "m2", "m3", "m4", "m5", "m6"], "19:30"),
+      ocupa("grupo", ["m7a", "m7b"], "21:00"),
+    ];
+    const r = dondeSentar({ sala: SALA, ocupaciones: ocup, personas: 6, inicio: t("20:15"), zonasAbiertas: AMBAS });
+    expect(r.completos[0].opcion.id).toBe("m8");
+  });
+
+  it("no ofrece huecos de menos de 45 minutos", () => {
+    const ocup = [ocupa("grupo", ["m7a", "m7b"], "20:45")];
+    const r = dondeSentar({
+      sala: SALA,
+      ocupaciones: [...ocup, ocupa("fila", ["m1", "m2", "m3", "m4", "m5", "m6"], "19:30")],
+      personas: 6,
+      inicio: t("20:15"),
+      zonasAbiertas: SOLO_BAJA,
+    });
+    expect(r.cortos).toHaveLength(0);
   });
 });
