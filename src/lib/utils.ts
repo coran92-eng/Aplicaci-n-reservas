@@ -81,6 +81,19 @@ export function nowBarcelona(): Date {
   );
 }
 
+/** Día de servicio: hasta las 6:00 cuenta como el día anterior (la madrugada es del mismo servicio). */
+export function fechaServicioBarcelona(): string {
+  const hoy = todayBarcelona();
+  return nowBarcelona().getHours() < 6 ? addDaysToDate(hoy, -1) : hoy;
+}
+
+/** Minuto del servicio en este momento: las 00:30 son 24:30 (1470), como en el planning. */
+export function minutosServicioAhora(): number {
+  const n = nowBarcelona();
+  const m = n.getHours() * 60 + n.getMinutes();
+  return n.getHours() < 6 ? m + 24 * 60 : m;
+}
+
 export function dateToISO(date: Date): string {
   return format(date, "yyyy-MM-dd");
 }

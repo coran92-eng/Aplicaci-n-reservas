@@ -1,6 +1,6 @@
 import { notFound } from "next/navigation";
-import { requireAdmin } from "@/lib/require-admin";
-import { generateTimeSlots, todayBarcelona } from "@/lib/utils";
+import { requireSala } from "@/lib/require-admin";
+import { fechaServicioBarcelona, generateTimeSlots } from "@/lib/utils";
 import { planDia, esGrupoGrande, type ReservaPlan } from "@/lib/motor-db";
 import { horasConMesa, nombreOpcion, MESAS_ARRIBA, MESAS_BAJA } from "@/lib/motor";
 import { AutoRefresh } from "@/components/admin/AutoRefresh";
@@ -45,12 +45,13 @@ function aPlanning(r: ReservaPlan, opcion: PlanningReserva["opcion"], grande: bo
     pago: r.pago,
     senal: r.senal,
     notasInternas: r.notasInternas,
+    idioma: r.idioma,
     opcion,
   };
 }
 
 export default async function PlanningPage({ params: { fecha } }: { params: { fecha: string } }) {
-  await requireAdmin();
+  const rol = await requireSala();
   if (!/^\d{4}-\d{2}-\d{2}$/.test(fecha)) notFound();
 
   const dia = await planDia(fecha);
@@ -65,7 +66,8 @@ export default async function PlanningPage({ params: { fecha } }: { params: { fe
 
   const data: PlanningData = {
     fecha,
-    hoy: todayBarcelona(),
+    hoy: fechaServicioBarcelona(),
+    rol,
     arriba: dia.arriba,
     bloqueoActivo: dia.cfg.bloqueoActivo,
     duraciones: dia.cfg.duraciones,
@@ -85,7 +87,7 @@ export default async function PlanningPage({ params: { fecha } }: { params: { fe
 
   return (
     <>
-      <AutoRefresh intervalMs={120000} />
+      <AutoRefresh intervalMs={30000} />
       <PlanningBoard data={data} />
     </>
   );

@@ -58,6 +58,38 @@ export async function verifyMagicLink(token: string): Promise<boolean> {
   return crypto.subtle.verify("HMAC", key, sigBytes, new TextEncoder().encode(payload));
 }
 
+// ── Sesión de sala (camareros con PIN) ───────────────────────────────────────
+// Va en su propia cookie y con otro formato («sala:versión:caduca»): nunca vale como sesión de admin.
+const SALA_DAYS = 60;
+
+export async function createSalaSession(version: number): Promise<string> {
+  const expires = Date.now() + SALA_DAYS * 24 * 60 * 60 * 1000;
+  const payload = `sala:${version}:${expires}`;
+  const sig = bufToHex(await signHmac(payload));
+  return `${payload}:${sig}`;
+}
+
+/** Comprueba la firma y la caducidad. La versión (para cerrar todas las sesiones) se mira aparte. */
+export async function verifySalaSession(cookie: string): Promise<{ version: number } | null> {
+  const colonIdx = cookie.lastIndexOf(":");
+  if (colonIdx === -1) return null;
+  const payload = cookie.slice(0, colonIdx);
+  const sigHex = cookie.slice(colonIdx + 1);
+  const m = payload.match(/^sala:(\d{1,9}):(\d{13})$/);
+  if (!m || !/^[0-9a-f]{64}$/.test(sigHex)) return null;
+  const sigBytes = new Uint8Array(sigHex.match(/.{2}/g)!.map((b) => parseInt(b, 16)));
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(getSecret()),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["verify"]
+  );
+  const valid = await crypto.subtle.verify("HMAC", key, sigBytes, new TextEncoder().encode(payload));
+  if (!valid || Date.now() >= Number(m[2])) return null;
+  return { version: Number(m[1]) };
+}
+
 export async function verifyAdminSession(cookie: string): Promise<boolean> {
   const colonIdx = cookie.lastIndexOf(":");
   if (colonIdx === -1) return false;

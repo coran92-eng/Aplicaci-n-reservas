@@ -3,9 +3,9 @@
 import { randomUUID } from "crypto";
 import { revalidatePath } from "next/cache";
 import { createServiceClient } from "@/lib/supabase/server";
-import { requireAdmin } from "@/lib/require-admin";
-import { nowBarcelona, todayBarcelona } from "@/lib/utils";
-import { cargarDia, horasConMesaDia } from "@/lib/motor-db";
+import { requireAdmin, requireSala } from "@/lib/require-admin";
+import { fechaServicioBarcelona, minutosServicioAhora, nowBarcelona, todayBarcelona } from "@/lib/utils";
+import { cargarDia, horasConMesaDia, leerConfigMotor } from "@/lib/motor-db";
 import {
   asignar,
   dondeSentar,
@@ -43,7 +43,7 @@ export async function fijarMesas(input: {
   id: string;
   mesas: string[] | null;
 }): Promise<{ ok: boolean; error?: string }> {
-  await requireAdmin();
+  await requireSala();
   const mesas = input.mesas && input.mesas.length ? input.mesas : null;
   if (mesas && !mesas.every((m) => MESAS_VALIDAS.has(m))) return { ok: false, error: "mesa_desconocida" };
   const sc = createServiceClient();
@@ -74,7 +74,7 @@ export async function crearReservaExterna(input: {
   pago?: PagoReserva | null;
   senal?: number | null;
 }): Promise<{ ok: boolean; error?: string }> {
-  await requireAdmin();
+  await requireSala();
   if (!FECHA_RE.test(input.fecha) || !HORA_RE.test(input.hora) || !personasValidas(input.personas)) {
     return { ok: false, error: "datos" };
   }
@@ -122,7 +122,7 @@ export async function guardarDetalles(input: {
   senal: number | null;
   notas: string;
 }): Promise<{ ok: boolean; error?: string }> {
-  await requireAdmin();
+  await requireSala();
   if (!UUID_RE.test(input.id)) return { ok: false, error: "id" };
   const sc = createServiceClient();
   const cambios: Record<string, unknown> = {
@@ -144,12 +144,89 @@ export async function cambiarEstadoExterna(
   id: string,
   estado: "confirmada" | "cancelada" | "llegado" | "no_show",
 ): Promise<{ ok: boolean; error?: string }> {
-  await requireAdmin();
+  await requireSala();
+  if (!UUID_RE.test(id) || !["confirmada", "cancelada", "llegado", "no_show"].includes(estado)) {
+    return { ok: false, error: "datos" };
+  }
   const sc = createServiceClient();
   const { error } = await sc
     .from("reservas_externas")
     .update({ estado, updated_at: new Date().toISOString() })
     .eq("id", id);
+  if (error) return { ok: false, error: error.message };
+  refrescar();
+  return { ok: true };
+}
+
+/** Ha llegado / No vino / vuelve a esperada, para reservas de la web y de fuera (vista Ahora y planning). */
+export async function marcarEstado(input: {
+  tipo: "app" | "externa";
+  id: string;
+  estado: "confirmada" | "llegado" | "no_show";
+}): Promise<{ ok: boolean; error?: string }> {
+  await requireSala();
+  if (!UUID_RE.test(input.id) || !["confirmada", "llegado", "no_show"].includes(input.estado)) {
+    return { ok: false, error: "datos" };
+  }
+  const sc = createServiceClient();
+  const q =
+    input.tipo === "app"
+      ? sc.from("reservas").update({ estado: input.estado }).eq("id", input.id).in("estado", ["confirmada", "llegado", "pendiente_aprobacion"])
+      : sc
+          .from("reservas_externas")
+          .update({ estado: input.estado, updated_at: new Date().toISOString() })
+          .eq("id", input.id)
+          .in("estado", ["confirmada", "llegado"]);
+  const { data, error } = await q.select("id");
+  if (error) return { ok: false, error: error.message };
+  if (!data || data.length === 0) return { ok: false, error: "estado_cambiado" };
+  refrescar();
+  return { ok: true };
+}
+
+/** Duración que ocupa ahora mismo una reserva de hoy, y lo que llevaría por defecto. */
+async function duracionesDeHoy(tabla: "reservas" | "reservas_externas", id: string) {
+  const sc = createServiceClient();
+  const { data } = await sc.from(tabla).select("fecha, hora, duracion_min, estado").eq("id", id).maybeSingle();
+  if (!data) return { error: "no_existe" as const };
+  const fila = data as { fecha: string; hora: string; duracion_min: number | null; estado: string };
+  if (fila.fecha !== fechaServicioBarcelona()) return { error: "no_es_hoy" as const };
+  const cfg = await leerConfigMotor(sc);
+  const hora = fila.hora.slice(0, 5);
+  const porDefecto = duracionPorHora(hora, cfg.duraciones);
+  return { fila, inicio: minutos(hora), actual: fila.duracion_min ?? porDefecto, porDefecto };
+}
+
+/** «Se han ido»: la mesa queda libre desde ahora (la reserva termina ya y el motor puede usar la mesa). */
+export async function terminarReserva(input: { tipo: "app" | "externa"; id: string }): Promise<{ ok: boolean; error?: string }> {
+  await requireSala();
+  if (!UUID_RE.test(input.id)) return { ok: false, error: "datos" };
+  const tabla = input.tipo === "app" ? "reservas" : "reservas_externas";
+  const d = await duracionesDeHoy(tabla, input.id);
+  if ("error" in d) return { ok: false, error: d.error };
+  const transcurrido = minutosServicioAhora() - d.inicio;
+  if (transcurrido < 0) return { ok: false, error: "aun_no_ha_empezado" };
+  const nueva = Math.max(15, Math.min(d.actual, Math.ceil(transcurrido / 5) * 5));
+  const cambios: Record<string, unknown> = { duracion_min: nueva, estado: "llegado" };
+  if (tabla === "reservas_externas") cambios.updated_at = new Date().toISOString();
+  const { error } = await createServiceClient()
+    .from(tabla)
+    .update(cambios)
+    .eq("id", input.id)
+    .in("estado", ["confirmada", "llegado"]);
+  if (error) return { ok: false, error: error.message };
+  refrescar();
+  return { ok: true };
+}
+
+/** Deshace «Se han ido»: la reserva vuelve a ocupar su tiempo normal. */
+export async function devolverMesa(input: { tipo: "app" | "externa"; id: string }): Promise<{ ok: boolean; error?: string }> {
+  await requireSala();
+  if (!UUID_RE.test(input.id)) return { ok: false, error: "datos" };
+  const tabla = input.tipo === "app" ? "reservas" : "reservas_externas";
+  const cambios: Record<string, unknown> = { duracion_min: null };
+  if (tabla === "reservas_externas") cambios.updated_at = new Date().toISOString();
+  const { error } = await createServiceClient().from(tabla).update(cambios).eq("id", input.id);
   if (error) return { ok: false, error: error.message };
   refrescar();
   return { ok: true };
@@ -191,7 +268,7 @@ export async function buscarDondeSentar(
   personas: number,
   hora?: string,
 ): Promise<{ ok: true; hora: string; sitios: SitioLibre[] } | { ok: false; error: string }> {
-  await requireAdmin();
+  await requireSala();
   if (!FECHA_RE.test(fecha) || !personasValidas(personas)) return { ok: false, error: "datos" };
   let h = hora && HORA_RE.test(hora) ? hora : null;
   if (!h) {
@@ -221,7 +298,7 @@ export async function sentarSinReserva(input: {
   personas: number;
   mesas: string[];
 }): Promise<{ ok: boolean; error?: string }> {
-  await requireAdmin();
+  await requireSala();
   if (!FECHA_RE.test(input.fecha) || !HORA_RE.test(input.hora) || !personasValidas(input.personas)) {
     return { ok: false, error: "datos" };
   }
