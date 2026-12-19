@@ -18,7 +18,7 @@ import { getHorasConMesa } from "@/actions/motor";
 import { generateTimeSlots, todayBarcelona, addDaysToDate, nowBarcelona } from "@/lib/utils";
 import type { FranjaBloqueada, DiaCerrado } from "@/lib/supabase/types";
 import type { NivelDia } from "@/lib/nivel-dia";
-import { HoraPicker, type EstadoHora } from "@/components/forms/HoraPicker";
+import { HoraPicker, momentoDeHora, type EstadoHora, type Momento } from "@/components/forms/HoraPicker";
 import Link from "next/link";
 
 function localeCode(locale: string) {
@@ -200,8 +200,8 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
   const [calMonth, setCalMonth] = useState(initialFecha ? Number(initialFecha.slice(5, 7)) : now.getMonth() + 1);
   const [selectedDate, setSelectedDate] = useState<string | null>(initialFecha ?? null);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
-  // La hora en punto que se está mirando ("21"): se mantiene al cambiar de día o de personas
-  const [horaVista, setHoraVista] = useState<string | null>(null);
+  // Mañana, tarde o noche: el que se ha tocado se mantiene al cambiar de día o de personas
+  const [momento, setMomento] = useState<Momento | null>(null);
   const [personas, setPersonas] = useState(initialPersonas ?? 2);
   // lo que se escribe en el campo de grupo (puede estar a medias mientras se teclea)
   const [grupoTxt, setGrupoTxt] = useState(String(initialPersonas && initialPersonas > limiteGrupo ? initialPersonas : limiteGrupo + 1));
@@ -325,7 +325,7 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
 
   function handleTimeSelect(time: string) {
     setSelectedTime(time);
-    setHoraVista(time.slice(0, 2)); // también si llega de «¿Probamos con otra hora?»: al volver, se ve marcada
+    setMomento(momentoDeHora(time)); // también si llega de «¿Probamos con otra hora?»: al volver, se ve marcada
     setServerError(null);
     setAlternatives([]);
     setValue("hora", time, { shouldValidate: true });
@@ -563,8 +563,8 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
                   estado={estadoHora}
                   seleccion={selectedTime}
                   onSelect={handleTimeSelect}
-                  horaVista={horaVista}
-                  onHoraVista={setHoraVista}
+                  momento={momento}
+                  onMomento={setMomento}
                   labelledBy="horas-lab"
                 />
               )}
