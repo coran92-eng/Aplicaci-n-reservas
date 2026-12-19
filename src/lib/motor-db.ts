@@ -40,6 +40,8 @@ export interface ReservaPlan extends ReservaMotor {
   senal: number | null;
   /** Notas del bar (solo reservas de la web; en las externas van en «notas») */
   notasInternas: string | null;
+  /** Idioma en que se reservó en la web (es, ca, en); null en las de fuera */
+  idioma: string | null;
 }
 
 export type Pago = "sin_senal" | "pendiente" | "pagado";
@@ -108,6 +110,7 @@ type FilaReserva = {
   telefono: string | null;
   email: string | null;
   notas_internas?: string | null;
+  idioma?: string | null;
   duracion_min?: number | null;
   mesas_fijadas?: string[] | null;
   menu?: string | null;
@@ -132,7 +135,7 @@ type FilaExterna = {
 };
 
 async function leerReservasApp(sc: Supa, fecha: string): Promise<FilaReserva[]> {
-  const base = "id, nombre, apellido, hora, personas, estado, notas_cliente, notas_internas, telefono, email";
+  const base = "id, nombre, apellido, hora, personas, estado, notas_cliente, notas_internas, idioma, telefono, email";
   // De más a menos columnas: si una migración aún no está aplicada, se lee sin sus columnas.
   for (const extra of [", duracion_min, mesas_fijadas, menu, pago, senal_eur", ", duracion_min, mesas_fijadas", ""]) {
     const r = await sc.from("reservas").select(base + extra).eq("fecha", fecha).in("estado", [...ESTADOS_OCUPAN]);
@@ -179,6 +182,7 @@ export async function cargarDia(fecha: string, opts: { excluirId?: string; sc?: 
       pago: aPago(r.pago),
       senal: aNum(r.senal_eur),
       notasInternas: r.notas_internas ?? null,
+      idioma: r.idioma ?? null,
     });
   }
   for (const e of ext) {
@@ -201,6 +205,7 @@ export async function cargarDia(fecha: string, opts: { excluirId?: string; sc?: 
       pago: aPago(e.pago),
       senal: aNum(e.senal_eur),
       notasInternas: null,
+      idioma: null,
     });
   }
   reservas.sort((a, b) => a.inicio - b.inicio || a.nombre.localeCompare(b.nombre));

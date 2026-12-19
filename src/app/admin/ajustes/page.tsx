@@ -7,6 +7,8 @@ import { AjustesDias } from "@/components/admin/AjustesDias";
 import { AjustesFranjas } from "@/components/admin/AjustesFranjas";
 import { AjustesCierreRapido } from "@/components/admin/AjustesCierreRapido";
 import { AjustesMotor } from "@/components/admin/AjustesMotor";
+import { AjustesSala } from "@/components/admin/AjustesSala";
+import { estadoPinSala } from "@/actions/sala";
 import type { DiaCerrado, FranjaBloqueada, Configuracion } from "@/lib/supabase/types";
 
 import { requireAdmin } from "@/lib/require-admin";
@@ -42,6 +44,7 @@ export default async function AjustesPage() {
   const topePersonas = (config.tope_por_franja_personas as number) ?? 30;
   const dur = (clave: string, def: number) => (typeof config[clave] === "number" ? (config[clave] as number) : def);
   const motorActivo = config.motor_bloqueo_activo === undefined ? true : config.motor_bloqueo_activo !== false;
+  const pinSala = await estadoPinSala();
 
   return (
     <div className="max-w-lg mx-auto px-4 py-6 space-y-8">
@@ -79,6 +82,14 @@ export default async function AjustesPage() {
             duracion_noche_min: dur("duracion_noche_min", 90),
           }}
         />
+      </section>
+
+      {/* Acceso de camareros */}
+      <section className="space-y-3">
+        <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+          Acceso de camareros (PIN)
+        </h2>
+        <AjustesSala hayPin={pinSala.hayPin} falta017={pinSala.falta017} />
       </section>
 
       {/* Config */}

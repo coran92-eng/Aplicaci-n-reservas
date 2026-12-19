@@ -51,7 +51,7 @@ export function BottomNav() {
   }
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-50 bg-white border-t border-gray-100 flex shadow-[0_-1px_0_0_#f3f4f6]">
+    <nav className="fixed bottom-0 left-0 right-0 z-50 bg-white border-t border-gray-100 flex shadow-[0_-1px_0_0_#f3f4f6] print:hidden">
       {tabs.map((tab) => {
         const active = isActive(tab.href);
         const Icon = tab.icon;

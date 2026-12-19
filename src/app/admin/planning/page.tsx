@@ -1,8 +1,9 @@
 import { redirect } from "next/navigation";
-import { todayBarcelona } from "@/lib/utils";
+import { fechaServicioBarcelona } from "@/lib/utils";
 
 export const dynamic = "force-dynamic";
 
 export default function PlanningHoy() {
-  redirect(`/admin/planning/${todayBarcelona()}`);
+  // Hasta las 6:00 sigue siendo el servicio de la noche anterior
+  redirect(`/admin/planning/${fechaServicioBarcelona()}`);
 }

@@ -1,19 +1,29 @@
 "use client";
 
-import { useEffect, useMemo, useState, useTransition } from "react";
+import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, X, Plus, Armchair, AlertTriangle } from "lucide-react";
+import { ChevronLeft, ChevronRight, X, Plus, Armchair, AlertTriangle, Phone, Type } from "lucide-react";
 import { addDaysToDate, nowBarcelona } from "@/lib/utils";
+import { duracionPorHora } from "@/lib/motor";
+import { avisosDe, eur, menuCorto, minutosTarde, paisDe, senalADescontar, sinAvisosSistema } from "@/lib/sala";
 import {
   buscarDondeSentar,
   cambiarEstadoExterna,
   crearReservaExterna,
+  devolverMesa,
   fijarMesas,
   guardarDetalles,
+  marcarEstado,
   sentarSinReserva,
+  terminarReserva,
   type SitioLibre,
 } from "@/actions/motor";
+import { BotonConfirmar, ChipsAvisos, FUENTE, etiquetaMesa, notasDe } from "@/components/admin/planning/comun";
+import { VistaAhora } from "@/components/admin/planning/VistaAhora";
+import { VistaPlano } from "@/components/admin/planning/VistaPlano";
+import { HojaServicio } from "@/components/admin/planning/HojaServicio";
+import { Buscador } from "@/components/admin/planning/Buscador";
 
 // ── Tipos que manda la página (todo serializable) ─────────────────────────────
 
@@ -40,12 +50,17 @@ export interface PlanningReserva {
   senal: number | null;
   /** Notas del bar (reservas de la web) */
   notasInternas: string | null;
+  /** Idioma en que reservó en la web (es, ca, en) */
+  idioma: string | null;
   opcion: { id: string; nombre: string; mesas: string[] } | null;
 }
 
 export interface PlanningData {
   fecha: string;
+  /** Día de servicio de ahora (hasta las 6:00 sigue siendo el de la noche anterior) */
   hoy: string;
+  /** admin = panel completo; sala = camareros con PIN */
+  rol: "admin" | "sala";
   arriba: boolean;
   bloqueoActivo: boolean;
   duraciones: { desayuno: number; comida: number; tarde: number; cena: number; noche: number };
@@ -77,6 +92,14 @@ const VISTAS = {
 } as const;
 type Vista = keyof typeof VISTAS;
 
+type Modo = "ahora" | "plano" | "planning" | "hoja";
+const MODOS: { id: Modo; label: string; soloHoy?: boolean }[] = [
+  { id: "ahora", label: "Ahora", soloHoy: true },
+  { id: "plano", label: "Plano" },
+  { id: "planning", label: "Planning" },
+  { id: "hoja", label: "Hoja de servicio" },
+];
+
 function hhmm(min: number) {
   const h = Math.floor(min / 60) % 24;
   return `${String(h).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
@@ -84,14 +107,6 @@ function hhmm(min: number) {
 
 const MESAS_ARRIBA_UI = ["8", "9", "10", "11", "12", "13"];
 const esArriba = (m: string) => MESAS_ARRIBA_UI.includes(m);
-
-// Fondo de cada planta: blanco abajo, azul claro arriba
-
-function etiquetaMesa(m: string) {
-  if (m === "7A") return "7 · A";
-  if (m === "7B") return "7 · B";
-  return `Mesa ${m}`;
-}
 
 function fechaLarga(fecha: string) {
   const [y, m, d] = fecha.split("-").map(Number);
@@ -104,31 +119,6 @@ function fechaLarga(fecha: string) {
   return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
-const FUENTE: Record<PlanningReserva["fuente"], string> = {
-  app: "Web",
-  thefork: "TheFork",
-  walkin: "Sin reserva",
-  telefono: "Teléfono",
-  whatsapp: "WhatsApp",
-  otra: "Otra",
-};
-
-// Menú corto para la barra: «Menú Navidad con bebida» → «Navidad con bebida»
-function menuCorto(menu: string) {
-  const m = menu.replace(/^men[uú]\s+/i, "").trim();
-  return m.length > 24 ? m.slice(0, 23) + "…" : m;
-}
-
-// Las notas del bar pueden llevar avisos del sistema ([EMAIL_PENDIENTE]…): en la barra no se enseñan
-function sinAvisos(t: string | null) {
-  return (t ?? "").split("\n").filter((l) => !/^\[EMAIL_[A-Z]+\]/.test(l.trim())).join(" ").trim() || null;
-}
-
-// 19.2 → «19,20»; 24 → «24»
-function eur(n: number) {
-  return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(".", ",");
-}
-
 const MENUS_SUGERIDOS = ["Carta", "Menú Navidad", "Menú Navidad con bebida", "Menú infantil", "Menú vegetariano"];
 
 function colorBarra(r: PlanningReserva) {
@@ -139,6 +129,23 @@ function colorBarra(r: PlanningReserva) {
   if (r.fuente === "walkin") return "bg-slate-100 border-slate-400 text-slate-800";
   return "bg-emerald-100 border-emerald-500 text-emerald-900";
 }
+
+const leerLocal = (k: string) => {
+  try {
+    return window.localStorage.getItem(k);
+  } catch {
+    return null;
+  }
+};
+const guardarLocal = (k: string, v: string) => {
+  try {
+    window.localStorage.setItem(k, v);
+  } catch {
+    /* sin almacenamiento: no pasa nada */
+  }
+};
+
+type Aviso = { id: string; texto: string; tipo: "nueva" | "fuera" };
 
 // ── Componente ───────────────────────────────────────────────────────────────
 
@@ -158,9 +165,28 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
     return data.reservas.some((r) => r.inicio >= 16 * 60 + 30) ? "noche" : "todo";
   })();
   const [vista, setVista] = useState<Vista>(vistaInicial);
+  const [modo, setModo] = useState<Modo>(esHoy ? "ahora" : "planning");
+  const [grande, setGrande] = useState(false);
   const [sel, setSel] = useState<PlanningReserva | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [verAlta, setVerAlta] = useState(false);
+
+  // Letra grande y la última pestaña, por iPad (si el navegador deja guardarlo)
+  useEffect(() => {
+    setGrande(leerLocal("cdm-letra-grande") === "1");
+    const m = leerLocal("cdm-modo") as Modo | null;
+    if (m && MODOS.some((x) => x.id === m) && (m !== "ahora" || esHoy)) setModo(m);
+  }, [esHoy]);
+  const cambiarModo = (m: Modo) => {
+    setModo(m);
+    guardarLocal("cdm-modo", m);
+  };
+  const cambiarGrande = () => {
+    setGrande((g) => {
+      guardarLocal("cdm-letra-grande", g ? "0" : "1");
+      return !g;
+    });
+  };
 
   const sinSitio = data.reservas.filter((r) => !r.opcion);
   const { ini, fin } = VISTAS[vista];
@@ -174,12 +200,56 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
   const todas = [...data.reservas, ...data.grandes];
   const totalPersonas = todas.reduce((s, r) => s + r.personas, 0);
 
+  // ── Reservas nuevas y las que desaparecen entre un refresco y otro ──
+  const conocidas = useRef<Map<string, PlanningReserva> | null>(null);
+  const propias = useRef<Set<string>>(new Set());
+  const [avisos, setAvisos] = useState<Aviso[]>([]);
+  const [nuevas, setNuevas] = useState<Record<string, number>>({});
+  const claveIds = todas.map((r) => r.id).join(",");
+  useEffect(() => {
+    const actual = new Map(todas.map((r) => [r.id, r]));
+    const prev = conocidas.current;
+    conocidas.current = actual;
+    if (!prev) return;
+    const nuevosAvisos: Aviso[] = [];
+    const marcadas: Record<string, number> = {};
+    for (const [id, r] of actual) {
+      if (!prev.has(id) && r.fuente !== "walkin") {
+        nuevosAvisos.push({ id: `n-${id}`, texto: `Nueva reserva · ${r.hora} · ${r.nombre} · ${r.personas} p · ${FUENTE[r.fuente]}`, tipo: "nueva" });
+        marcadas[id] = Date.now();
+      }
+    }
+    for (const [id, r] of prev) {
+      if (!actual.has(id) && !propias.current.has(id) && r.fuente !== "walkin") {
+        nuevosAvisos.push({ id: `f-${id}`, texto: `Ya no está: ${r.hora} · ${r.nombre} (${r.personas} p). Cancelada o cambiada de día.`, tipo: "fuera" });
+      }
+    }
+    if (nuevosAvisos.length) setAvisos((a) => [...a.filter((x) => !nuevosAvisos.some((n) => n.id === x.id)), ...nuevosAvisos].slice(-4));
+    if (Object.keys(marcadas).length) setNuevas((n) => ({ ...n, ...marcadas }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [claveIds, data.fecha]);
+  useEffect(() => {
+    if (!avisos.length) return;
+    const t = setTimeout(() => setAvisos((a) => a.slice(1)), 90 * 1000);
+    return () => clearTimeout(t);
+  }, [avisos]);
+  const esNueva = (id: string) => nuevas[id] !== undefined && Date.now() - nuevas[id] < 10 * 60 * 1000;
+
   function hacer(fn: () => Promise<{ ok: boolean; error?: string }>, despues?: () => void) {
     setError(null);
     startTransition(async () => {
       const res = await fn();
       if (!res.ok) {
-        setError(res.error === "mesa_desconocida" ? "Esa mesa no existe." : `No se pudo guardar (${res.error ?? "error"}).`);
+        setError(
+          res.error === "mesa_desconocida"
+            ? "Esa mesa no existe."
+            : res.error === "estado_cambiado"
+              ? "Esa reserva ya había cambiado (cancelada o marcada desde otro sitio). Recargo."
+              : res.error === "no_es_hoy"
+                ? "Solo se puede liberar la mesa de una reserva de hoy."
+                : `No se pudo guardar (${res.error ?? "error"}).`,
+        );
+        router.refresh();
         return;
       }
       despues?.();
@@ -187,10 +257,23 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
     });
   }
 
+  const estado = (r: PlanningReserva, e: "confirmada" | "llegado" | "no_show") => {
+    if (e === "no_show") propias.current.add(r.id);
+    hacer(() => marcarEstado({ tipo: r.tipo, id: r.id, estado: e }), () => setSel(null));
+  };
+  const terminar = (r: PlanningReserva) => hacer(() => terminarReserva({ tipo: r.tipo, id: r.id }), () => setSel(null));
+  const sentar = (mesas: string[], personas: number) => {
+    if (ahoraMin === null) return;
+    const hora = hhmm(Math.floor(ahoraMin / 5) * 5);
+    hacer(() => sentarSinReserva({ fecha: data.fecha, hora, personas, mesas }));
+  };
+
+  const modos = MODOS.filter((m) => !m.soloHoy || esHoy);
+
   return (
-    <div className="px-4 pb-28 pt-4 max-w-[1400px] mx-auto">
+    <div className={`px-4 pb-28 pt-4 max-w-[1400px] mx-auto print:p-0 ${grande ? "text-[17px]" : ""}`}>
       {/* Cabecera: día y navegación */}
-      <div className="flex items-center justify-between gap-2 mb-3">
+      <div className="flex items-center justify-between gap-2 mb-3 print:hidden">
         <Link href={`/admin/planning/${addDaysToDate(data.fecha, -1)}`} className="p-2 rounded-lg hover:bg-gray-100" aria-label="Día anterior">
           <ChevronLeft className="h-5 w-5" />
         </Link>
@@ -212,13 +295,46 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
         </Link>
       </div>
 
-      {!data.bloqueoActivo && (
-        <p className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
+      {/* Pestañas, buscador y letra grande */}
+      <div className="mb-3 flex flex-wrap items-center gap-2 print:hidden">
+        <div className="flex rounded-xl border border-gray-200 bg-white p-1" role="tablist" aria-label="Vista del planning">
+          {modos.map((m) => (
+            <button
+              key={m.id}
+              role="tab"
+              aria-selected={modo === m.id}
+              onClick={() => cambiarModo(m.id)}
+              className={`rounded-lg px-3 font-medium ${grande ? "h-11 text-base" : "h-9 text-sm"} ${modo === m.id ? "bg-gray-900 text-white" : "text-gray-700 hover:bg-gray-50"}`}
+            >
+              {m.label}
+            </button>
+          ))}
+        </div>
+        <Buscador reservas={todas} onAbrir={setSel} />
+        <span className="flex-1" />
+        <button
+          type="button"
+          onClick={cambiarGrande}
+          aria-pressed={grande}
+          className={`${BTN} ${grande ? "!border-gray-900 !bg-gray-900 !text-white" : ""}`}
+          title="Letra grande"
+        >
+          <Type className="h-4 w-4 mr-1" /> Letra grande
+        </button>
+        {(modo === "planning" || modo === "ahora") && (
+          <button type="button" className={BTN} onClick={() => setVerAlta((v) => !v)}>
+            <Plus className="h-4 w-4 mr-1" /> Apuntar reserva
+          </button>
+        )}
+      </div>
+
+      {!data.bloqueoActivo && modo !== "hoja" && (
+        <p className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 print:hidden">
           El bloqueo de la reserva online está apagado (Ajustes): la web acepta reservas aunque no haya mesa.
         </p>
       )}
 
-      {data.grandes.length > 0 && (
+      {modo !== "hoja" && data.grandes.length > 0 && (
         <div className="mb-4 rounded-xl border border-indigo-300 bg-indigo-50 p-3">
           <p className="font-semibold text-indigo-900">Grupos grandes · mesas a mano ({data.grandes.length})</p>
           <p className="text-sm text-indigo-900 mb-2">
@@ -235,7 +351,7 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
         </div>
       )}
 
-      {sinSitio.length > 0 && (
+      {modo !== "hoja" && sinSitio.length > 0 && (
         <div className="mb-4 rounded-xl border border-red-300 bg-red-50 p-3">
           <p className="flex items-center gap-2 font-semibold text-red-800">
             <AlertTriangle className="h-4 w-4" /> Sin mesa ({sinSitio.length})
@@ -253,8 +369,37 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
         </div>
       )}
 
-      {error && <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800">{error}</p>}
+      {error && <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 print:hidden">{error}</p>}
 
+      {verAlta && (modo === "planning" || modo === "ahora") && <AltaExterna data={data} onDone={() => { setVerAlta(false); router.refresh(); }} />}
+
+      {modo === "ahora" && ahoraMin !== null && (
+        <>
+          <VistaAhora
+            data={data}
+            ahoraMin={ahoraMin}
+            grande={grande}
+            nuevas={nuevas}
+            pending={pending}
+            onAbrir={setSel}
+            onEstado={(r, e) => estado(r, e)}
+            onTerminar={terminar}
+            onSentar={sentar}
+          />
+          <div className="mt-5">
+            <DondeSentar data={data} esHoy={esHoy} />
+          </div>
+        </>
+      )}
+
+      {modo === "plano" && (
+        <VistaPlano data={data} ahoraMin={ahoraMin} grande={grande} pending={pending} onAbrir={setSel} onSentar={sentar} />
+      )}
+
+      {modo === "hoja" && <HojaServicio data={data} fechaTexto={fechaLarga(data.fecha)} />}
+
+      {modo === "planning" && (
+        <>
       {/* Controles */}
       <div className="mb-3 flex flex-wrap items-center gap-2">
         {(Object.keys(VISTAS) as Vista[]).map((v) => (
@@ -266,13 +411,7 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
             {VISTAS[v].label}
           </button>
         ))}
-        <span className="flex-1" />
-        <button type="button" className={BTN} onClick={() => setVerAlta((v) => !v)}>
-          <Plus className="h-4 w-4 mr-1" /> Apuntar reserva
-        </button>
       </div>
-
-      {verAlta && <AltaExterna data={data} onDone={() => { setVerAlta(false); router.refresh(); }} />}
 
       <DondeSentar data={data} esHoy={esHoy} />
 
@@ -313,11 +452,11 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
                 )}
                 <div className={`flex border-b ${arriba ? "border-indigo-100 bg-indigo-50" : "border-gray-50 bg-white"}`}>
                   <div
-                    className={`w-[88px] shrink-0 px-3 py-2 text-sm font-medium sticky left-0 z-[5] border-r ${arriba ? "bg-indigo-50 border-indigo-100 text-indigo-900" : "bg-white border-gray-100 text-gray-700"}`}
+                    className={`w-[88px] shrink-0 px-3 py-2 font-medium sticky left-0 z-[5] border-r ${grande ? "text-base" : "text-sm"} ${arriba ? "bg-indigo-50 border-indigo-100 text-indigo-900" : "bg-white border-gray-100 text-gray-700"}`}
                   >
                     {etiquetaMesa(mesa)}
                   </div>
-                  <div className="relative h-12" style={{ width: ancho }}>
+                  <div className={`relative ${grande ? "h-16" : "h-12"}`} style={{ width: ancho }}>
                     {horasEje.map((m) => (
                       <span key={m} className="absolute top-0 bottom-0 w-px bg-gray-100" style={{ left: (m - ini) * PX_MIN }} />
                     ))}
@@ -329,11 +468,18 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
                       const right = (Math.min(r.inicio + r.duracion, fin) - ini) * PX_MIN;
                       const w = Math.max(right - left - 2, 24);
                       const corta = w < 190;
-                      const notasTxt = [r.notas, sinAvisos(r.notasInternas)].filter(Boolean).join(" / ");
+                      const notasTxt = notasDe(r);
+                      const av = avisosDe([r.notas, sinAvisosSistema(r.notasInternas), r.menu]);
+                      const pais = paisDe(r.telefono, r.idioma);
+                      const descontar = senalADescontar(r.pago, r.senal);
+                      const tarde = minutosTarde(r.estado, r.inicio, ahoraMin);
                       const linea2 = [
                         `${r.personas}p`,
                         r.opcion && r.opcion.mesas.length > 1 ? r.opcion.mesas.join("+") : null,
                         r.menu ? menuCorto(r.menu) : null,
+                        av.vegetariano ? "🌱" : null,
+                        av.celebracion ? "🎂" : null,
+                        pais,
                         notasTxt ? `📝 ${notasTxt}` : null,
                         r.fuente === "thefork" || r.fuente === "whatsapp" || r.fuente === "telefono" ? FUENTE[r.fuente] : null,
                       ].filter(Boolean).join(" · ");
@@ -341,26 +487,32 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
                         <button
                           key={r.id}
                           onClick={() => setSel(r)}
-                          className={`absolute top-1 bottom-1 rounded-md border px-2 text-left text-xs leading-tight overflow-hidden ${colorBarra(r)}`}
+                          className={`absolute top-1 bottom-1 rounded-md px-2 text-left leading-tight overflow-hidden ${grande ? "text-sm" : "text-xs"} ${colorBarra(r)} ${tarde ? "border-2 !border-red-500" : "border"} ${esNueva(r.id) ? "ring-2 ring-fuchsia-500" : ""}`}
                           style={{ left: left + 1, width: w }}
                           title={[
                             `${r.hora} · ${r.nombre} · ${r.personas}p`,
                             r.menu,
-                            r.pago === "pendiente" ? `Señal sin pagar${r.senal != null ? ` (${eur(r.senal)} €)` : ""}` : r.pago === "pagado" ? `Señal pagada${r.senal != null ? ` (${eur(r.senal)} €)` : ""}` : null,
+                            av.alergia ? `ALERGIA: ${av.alergia}` : null,
+                            r.pago === "pendiente" ? `Señal sin pagar${r.senal != null ? ` (${eur(r.senal)} €)` : ""}` : descontar !== null ? `Señal pagada: descontar ${eur(descontar)} €` : null,
                             notasTxt || null,
                           ].filter(Boolean).join(" · ")}
                         >
-                          <span className="flex items-center gap-1 mt-0.5">
+                          <span className={`flex items-center gap-1 ${grande ? "mt-1" : "mt-0.5"}`}>
+                            {tarde > 0 && <span className="shrink-0 rounded bg-red-600 px-1 font-semibold text-white">⏰ {tarde}′</span>}
                             <span className="min-w-0 truncate"><span className="font-semibold">{r.hora}</span> {r.nombre}</span>
                             <span className="flex-1" />
+                            {av.alergia && <span className="shrink-0 rounded bg-red-600 px-1 font-semibold text-white">{corta ? "⚠️" : "⚠️ alergia"}</span>}
                             {r.fijada && <span className="shrink-0">📌</span>}
                             {r.pago === "pendiente" && (
                               <span className="shrink-0 rounded bg-red-100 px-1 font-semibold text-red-700">
                                 {corta ? "💶" : `💶 ${r.senal != null ? `${eur(r.senal)} € ` : ""}sin pagar`}
                               </span>
                             )}
-                            {r.pago === "pagado" && (
-                              <span className="shrink-0 rounded bg-white/70 px-1 font-semibold text-emerald-800">{corta ? "✓" : "✓ pagado"}</span>
+                            {descontar !== null && (
+                              <span className="shrink-0 rounded bg-white/70 px-1 font-semibold text-emerald-800">{corta ? "✓" : `✓ −${eur(descontar)} €`}</span>
+                            )}
+                            {r.pago === "pagado" && descontar === null && (
+                              <span className="shrink-0 rounded bg-white/70 px-1 font-semibold text-emerald-800">✓</span>
                             )}
                           </span>
                           <span className="block truncate">{linea2}</span>
@@ -394,23 +546,54 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
       <p className="mt-3 text-xs text-gray-500">
         <span className="inline-block w-3 h-3 rounded bg-emerald-100 border border-emerald-500 align-middle mr-1" /> Web
         <span className="inline-block w-3 h-3 rounded bg-orange-100 border border-orange-400 align-middle mx-1 ml-3" /> TheFork
+        <span className="inline-block w-3 h-3 rounded bg-sky-100 border border-sky-500 align-middle mx-1 ml-3" /> WhatsApp
         <span className="inline-block w-3 h-3 rounded bg-amber-100 border border-amber-400 align-middle mx-1 ml-3" /> Pendiente
         <span className="inline-block w-3 h-3 rounded bg-gray-200 border border-gray-400 align-middle mx-1 ml-3" /> Ha llegado
-        <span className="inline-block w-3 h-3 rounded bg-sky-100 border border-sky-500 align-middle mx-1 ml-3" /> WhatsApp
+        <span className="ml-3">⏰ va tarde</span>
+        <span className="ml-3">⚠️ alergia</span>
+        <span className="ml-3">🌱 vegetariano</span>
+        <span className="ml-3">🎂 celebración</span>
         <span className="ml-3">💶 señal sin pagar</span>
-        <span className="ml-3">✓ señal pagada</span>
+        <span className="ml-3">✓ −24 € señal pagada: descontar al cobrar</span>
         <span className="ml-3">📝 peculiaridades</span>
         <span className="ml-3">📌 mesa puesta a mano</span>
+        <span className="ml-3"><span className="inline-block w-3 h-3 rounded ring-2 ring-fuchsia-500 align-middle mr-1" />nueva</span>
       </p>
+        </>
+      )}
+
+      {/* Avisos de reservas nuevas o que desaparecen */}
+      {avisos.length > 0 && (
+        <div className="fixed bottom-20 right-4 z-[55] flex w-[min(92vw,380px)] flex-col gap-2 print:hidden" aria-live="polite">
+          {avisos.map((a) => (
+            <button
+              key={a.id}
+              type="button"
+              onClick={() => setAvisos((x) => x.filter((y) => y.id !== a.id))}
+              className={`rounded-xl px-4 py-3 text-left text-sm font-medium shadow-lg ${a.tipo === "nueva" ? "bg-fuchsia-600 text-white" : "bg-gray-900 text-white"}`}
+            >
+              {a.texto}
+              <span className="block text-xs font-normal opacity-80">Toca para quitar</span>
+            </button>
+          ))}
+        </div>
+      )}
 
       {sel && (
         <Detalle
           r={sel}
           data={data}
           pending={pending}
+          ahoraMin={ahoraMin}
           onClose={() => setSel(null)}
           onFijar={(mesas) => hacer(() => fijarMesas({ tipo: sel.tipo, id: sel.id, mesas }), () => setSel(null))}
-          onEstadoExterna={(estado) => hacer(() => cambiarEstadoExterna(sel.id, estado), () => setSel(null))}
+          onEstado={(e) => estado(sel, e)}
+          onCancelarExterna={() => {
+            propias.current.add(sel.id);
+            hacer(() => cambiarEstadoExterna(sel.id, "cancelada"), () => setSel(null));
+          }}
+          onTerminar={() => terminar(sel)}
+          onDevolver={() => hacer(() => devolverMesa({ tipo: sel.tipo, id: sel.id }), () => setSel(null))}
           onGuardarDetalles={(d) => hacer(() => guardarDetalles({ tipo: sel.tipo, id: sel.id, ...d }), () => setSel(null))}
         />
       )}
@@ -567,17 +750,25 @@ function Detalle({
   r,
   data,
   pending,
+  ahoraMin,
   onClose,
   onFijar,
-  onEstadoExterna,
+  onEstado,
+  onCancelarExterna,
+  onTerminar,
+  onDevolver,
   onGuardarDetalles,
 }: {
   r: PlanningReserva;
   data: PlanningData;
   pending: boolean;
+  ahoraMin: number | null;
   onClose: () => void;
   onFijar: (mesas: string[] | null) => void;
-  onEstadoExterna: (estado: "confirmada" | "cancelada" | "llegado" | "no_show") => void;
+  onEstado: (estado: "confirmada" | "llegado" | "no_show") => void;
+  onCancelarExterna: () => void;
+  onTerminar: () => void;
+  onDevolver: () => void;
   onGuardarDetalles: (d: { menu: string; pago: PlanningReserva["pago"]; senal: number | null; notas: string }) => void;
 }) {
   useEffect(() => {
@@ -610,6 +801,11 @@ function Detalle({
   const [senal, setSenal] = useState(r.senal !== null ? String(r.senal) : "");
   const [notasEd, setNotasEd] = useState((r.tipo === "app" ? r.notasInternas : r.notas) ?? "");
   const alternar = (m: string) => setManual((v) => (v.includes(m) ? v.filter((x) => x !== m) : [...v, m]));
+  const av = avisosDe([r.notas, sinAvisosSistema(r.notasInternas), r.menu]);
+  const tarde = minutosTarde(r.estado, r.inicio, ahoraMin);
+  const esHoyR = ahoraMin !== null;
+  const porDefecto = duracionPorHora(r.hora, data.duraciones);
+  const enCurso = esHoyR && ahoraMin! >= r.inicio && ahoraMin! < r.inicio + r.duracion;
   return (
     <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/30" onClick={onClose}>
       <div className="w-full sm:max-w-lg max-h-[85vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-white p-4" onClick={(e) => e.stopPropagation()}>
@@ -620,10 +816,45 @@ function Detalle({
               {r.hora}–{hhmm(r.inicio + r.duracion)} · {r.personas} personas · {FUENTE[r.fuente]}
               {r.estado === "pendiente_aprobacion" ? " · pendiente" : r.estado === "llegado" ? " · ha llegado" : ""}
             </p>
-            {r.telefono && <p className="text-sm text-gray-600">{r.telefono}</p>}
-            {r.tipo === "app" && r.notas && <p className="mt-1 text-sm text-gray-700">Nota del cliente: “{r.notas}”</p>}
+            {tarde > 0 && <p className="mt-1 text-sm font-semibold text-red-700">⏰ Va {tarde} min tarde</p>}
+            {r.telefono && (
+              <a href={`tel:${r.telefono.replace(/[^\d+]/g, "")}`} className="mt-1 inline-flex items-center gap-1 text-sm font-medium text-gray-900 underline">
+                <Phone className="h-4 w-4" /> {r.telefono}
+              </a>
+            )}
+            <div className="mt-2"><ChipsAvisos r={r} /></div>
+            {av.alergia && (
+              <p className="mt-2 rounded-lg bg-red-600 px-3 py-2 text-sm font-semibold text-white">⚠️ {notasDe(r) || av.alergia}</p>
+            )}
+            {r.tipo === "app" && r.notas && !av.alergia && <p className="mt-1 text-sm text-gray-700">Nota del cliente: “{r.notas}”</p>}
           </div>
           <button onClick={onClose} className="p-1 rounded hover:bg-gray-100" aria-label="Cerrar"><X className="h-5 w-5" /></button>
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-2">
+          {r.fuente !== "walkin" && r.estado !== "llegado" && (
+            <button type="button" className={`${BTN} !border-emerald-600 !bg-emerald-600 !text-white`} disabled={pending} onClick={() => onEstado("llegado")}>Ha llegado</button>
+          )}
+          {r.estado === "llegado" && r.fuente !== "walkin" && (
+            <button type="button" className={BTN} disabled={pending} onClick={() => onEstado("confirmada")}>No ha llegado aún</button>
+          )}
+          {esHoyR && r.estado === "llegado" && enCurso && (
+            <BotonConfirmar className={BTN} disabled={pending} onConfirm={onTerminar} confirmar="¿Seguro? Toca otra vez">Se han ido · liberar mesa</BotonConfirmar>
+          )}
+          {r.estado === "llegado" && r.duracion < porDefecto && (
+            <button type="button" className={BTN} disabled={pending} onClick={onDevolver}>Aún no se han ido (devolver la mesa)</button>
+          )}
+          {r.fuente !== "walkin" && r.estado !== "llegado" && (
+            <BotonConfirmar className={BTN} disabled={pending} onConfirm={() => onEstado("no_show")}>No vino</BotonConfirmar>
+          )}
+          {r.tipo === "externa" && (
+            <BotonConfirmar className={BTN} disabled={pending} onConfirm={onCancelarExterna}>Cancelada</BotonConfirmar>
+          )}
+          {r.tipo === "app" && data.rol === "admin" && (
+            <Link href={`/admin/dia/${data.fecha}`} className={BTN}>
+              Ver en el día
+            </Link>
+          )}
         </div>
 
         <div className="mt-3 rounded-xl border border-gray-200 p-3">
@@ -685,7 +916,7 @@ function Detalle({
         {r.grande && (
           <p className="mt-3 rounded-lg bg-indigo-50 px-3 py-2 text-sm text-indigo-900">
             Grupo grande: las mesas se ponen a mano.
-            {r.tipo === "app" && r.estado === "pendiente_aprobacion" && (
+            {r.tipo === "app" && r.estado === "pendiente_aprobacion" && data.rol === "admin" && (
               <>
                 {" "}Está por validar:{" "}
                 <Link href="/admin/pendientes" className="font-medium underline">acéptalo o recházalo en Pendientes</Link>.
@@ -762,25 +993,13 @@ function Detalle({
           </button>
         </details>
 
-        <div className="mt-4 flex flex-wrap gap-2">
-          {r.fijada && (
+        {r.fijada && (
+          <div className="mt-4">
             <button type="button" className={BTN} disabled={pending} onClick={() => onFijar(null)}>
               {r.grande ? "Quitar las mesas" : "Que la coloque el motor"}
             </button>
-          )}
-          {r.tipo === "externa" && (
-            <>
-              <button type="button" className={BTN} disabled={pending} onClick={() => onEstadoExterna("llegado")}>Ha llegado</button>
-              <button type="button" className={BTN} disabled={pending} onClick={() => onEstadoExterna("no_show")}>No vino</button>
-              <button type="button" className={BTN} disabled={pending} onClick={() => onEstadoExterna("cancelada")}>Cancelada</button>
-            </>
-          )}
-          {r.tipo === "app" && (
-            <Link href={`/admin/dia/${data.fecha}`} className={BTN}>
-              Ver en el día
-            </Link>
-          )}
-        </div>
+          </div>
+        )}
       </div>
     </div>
   );
