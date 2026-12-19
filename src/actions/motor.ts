@@ -300,7 +300,7 @@ export async function buscarDondeSentar(
   const duracion = duracionPorHora(h, dia.cfg.duraciones);
   const ahora = minutos(h);
   const base = asignar(dia.reservas, dia.opciones);
-  const sitios = dondeSentar(dia.reservas, ahora, personas, duracion, dia.opciones, base).map((d) => ({
+  let sitios = dondeSentar(dia.reservas, ahora, personas, duracion, dia.opciones, base).map((d) => ({
     opcionId: d.opcion.id,
     nombre: nombreOpcion(d.opcion),
     mesas: d.opcion.mesas,
@@ -308,6 +308,8 @@ export async function buscarDondeSentar(
     libreHasta: d.libreHasta === null ? null : hhmm(d.libreHasta),
     completo: d.libreHasta === null || d.libreHasta - ahora >= duracion,
   }));
+  // Para 1 o 2, si hay una mesa sola libre no se ofrecen mesas juntas: bloquearían dos mesas (Coran, 19/12)
+  if (personas <= 2 && sitios.some((s) => s.mesas.length === 1)) sitios = sitios.filter((s) => s.mesas.length === 1);
   const cabeAqui = cabe(dia.reservas, { id: "__nueva__", inicio: ahora, duracion, personas }, dia.opciones, base);
   const hayHueco = esAhora ? sitios.length > 0 : cabeAqui;
   const alternativas = hayHueco ? [] : horasCercanasConMesa(dia, personas, ahora, esAhora, base);
