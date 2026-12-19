@@ -312,7 +312,7 @@ export function dondeSentar(args: {
   /** Mínimo de minutos libres para ofrecer un sitio «corto». */
   minutosMinimos?: number;
   max?: number;
-}): { completos: Sitio[]; cortos: Sitio[] } {
+}): { completos: Sitio[]; cortos: Sitio[]; siAbres: Sitio | null } {
   const { sala, ocupaciones, personas, inicio } = args;
   const dur = args.duracionMin ?? duracionPorDefecto(horaLocal(inicio), args.servicios);
   const max = args.max ?? 3;
@@ -360,7 +360,36 @@ export function dondeSentar(args: {
       };
     });
 
-  return { completos, cortos };
+  // «Si abrís arriba…»: la mejor opción en una planta cerrada, solo si no hay
+  // sitio completo en lo abierto o si allí encajaría claramente mejor.
+  let siAbres: Sitio | null = null;
+  if (args.zonasAbiertas) {
+    const abiertas = new Set(args.zonasAbiertas);
+    const cerradas = sala.zonas.map((z) => z.id).filter((z) => !abiertas.has(z));
+    if (cerradas.length > 0) {
+      const mejorCerrada = sugerir({
+        sala,
+        ocupaciones,
+        personas,
+        inicio,
+        fin: inicio + dur,
+        zonasAbiertas: cerradas,
+        max: 1,
+      })[0];
+      const mejorAbierta = completos[0];
+      if (mejorCerrada && (!mejorAbierta || mejorCerrada.puntuacion < mejorAbierta.puntuacion)) {
+        const nombreZona = sala.zonas.find((z) => z.id === mejorCerrada.opcion.zona)?.nombre ?? mejorCerrada.opcion.zona;
+        siAbres = {
+          ...mejorCerrada,
+          motivos: [`Si abrís ${nombreZona.toLowerCase()}: ${mejorCerrada.opcion.nombre}`, ...mejorCerrada.motivos],
+          libreHasta: libreHasta(mejorCerrada.opcion.unidades, ocupaciones, inicio) ?? inicio + dur,
+          completo: true,
+        };
+      }
+    }
+  }
+
+  return { completos, cortos, siAbres };
 }
 
 // ── Control de calidad ───────────────────────────────────────────────────

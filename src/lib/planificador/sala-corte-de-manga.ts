@@ -9,8 +9,11 @@
 //   extremo (hasta 5 por extremo).
 // Planta arriba (solo cuando se abre)
 //   Mesas 8 y 9: de 6, fijas, no se juntan.
-//   Mesas 10–13: de 2, móviles, se juntan en cualquier combinación
-//   (k mesas => hasta 2k personas; las 4 juntas forman la mesa de 8).
+//   Mesas 10–13: de 2, móviles, se juntan en cualquier combinación y admiten
+//   cabeceras como las de abajo (k mesas => hasta 2k + 2; las 4 juntas = 10).
+//
+// Confirmado por el dueño el 19-dic-2026. Pendiente: cuántas plazas da la
+// mesa 7 con mesitas auxiliares (grupos de 15+); hasta entonces, a mano.
 
 import type { Combinacion, Sala, Unidad, Zona } from "./tipos";
 
@@ -84,7 +87,7 @@ function combinacionesMoviles(): Combinacion[] {
       zona: "arriba",
       unidades: ids,
       capMin: 2 * k - 1,
-      capMax: 2 * k,
+      capMax: 2 * k + 2,
     });
   }
   return out;

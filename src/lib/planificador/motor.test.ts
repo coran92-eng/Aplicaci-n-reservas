@@ -81,7 +81,7 @@ describe("sala de Corte de Manga", () => {
     expect(porId.get("c-1-2")).toMatchObject({ capMin: 3, capMax: 6 });
     expect(porId.get("c-1-2-3-4-5-6")).toMatchObject({ capMin: 11, capMax: 14 });
     expect(porId.get("c-7")).toMatchObject({ capMin: 6, capMax: 14, unidades: ["m7a", "m7b"] });
-    expect(porId.get("c-10-11-12-13")).toMatchObject({ capMin: 7, capMax: 8 });
+    expect(porId.get("c-10-11-12-13")).toMatchObject({ capMin: 7, capMax: 10 }); // con cabeceras
     // Las de abajo solo se juntan con la de al lado
     expect(porId.has("c-1-3")).toBe(false);
     // Las móviles de arriba, en cualquier combinación
@@ -162,7 +162,7 @@ describe("huecos por franja", () => {
     expect(a("23:15").maxGrupo).toBe(14);
 
     const conArriba = huecos({ sala: SALA, ocupaciones: ocup, desde: t("21:30"), hasta: t("21:45"), zonasAbiertas: AMBAS });
-    expect(conArriba[0].maxGrupo).toBe(8);
+    expect(conArriba[0].maxGrupo).toBe(10);
   });
 
   it("'¿cabe un grupo de 6 a las 21:30?'", () => {
@@ -218,5 +218,33 @@ describe("¿dónde los siento? (camareros)", () => {
       zonasAbiertas: SOLO_BAJA,
     });
     expect(r.cortos).toHaveLength(0);
+  });
+});
+
+describe("«si abrís arriba…»", () => {
+  const llena = [
+    ocupa("fila", ["m1", "m2", "m3", "m4", "m5", "m6"], "19:30"),
+    ocupa("grupo", ["m7a", "m7b"], "21:00"),
+  ];
+
+  it("con arriba cerrado y abajo sin sitio, avisa de que cabrían en la mesa 8", () => {
+    const r = dondeSentar({ sala: SALA, ocupaciones: llena, personas: 6, inicio: t("20:15"), zonasAbiertas: SOLO_BAJA });
+    expect(r.siAbres?.opcion.id).toBe("m8");
+    expect(r.siAbres?.motivos[0]).toBe("Si abrís planta arriba: Mesa 8");
+  });
+
+  it("si abajo hay buen sitio, no molesta con arriba", () => {
+    const r = dondeSentar({ sala: SALA, ocupaciones: [], personas: 2, inicio: t("20:00"), zonasAbiertas: SOLO_BAJA });
+    expect(r.siAbres).toBeNull();
+  });
+
+  it("con arriba abierto no hay aviso", () => {
+    const r = dondeSentar({ sala: SALA, ocupaciones: llena, personas: 6, inicio: t("20:15"), zonasAbiertas: AMBAS });
+    expect(r.siAbres).toBeNull();
+  });
+
+  it("10 personas arriba: las cuatro mesas móviles con cabeceras", () => {
+    const r = dondeSentar({ sala: SALA, ocupaciones: llena, personas: 10, inicio: t("21:30"), zonasAbiertas: AMBAS });
+    expect(r.completos[0].opcion.id).toBe("c-10-11-12-13");
   });
 });
