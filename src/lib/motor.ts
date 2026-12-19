@@ -7,9 +7,14 @@
 //     cabeceras (2 juntas = 6, 3 = 8…). La fila no se junta con la 7.
 //   · Mesa 7, grande: dos grupos en los extremos (máx. 5 cada uno) o un grupo que la ocupa entera
 //     (de 6 en adelante; con mesitas auxiliares hasta 18).
-//   · Planta de arriba (solo los días que se abre): 8 y 9 de 6, fijas; 10 a 13 de 2, móviles,
+//   · Planta de arriba (siempre abierta): 8 y 9 de 6, fijas; 10 a 13 de 2, móviles,
 //     juntables como la fila de abajo (las cuatro con cabeceras = 10).
 //   · La terraza queda fuera del motor.
+//
+// Orden para sentar (Coran, 19/12/2026): los grupos pequeños van a las mesas pequeñas.
+//   1. La fila 1–6, juntando mesas si hace falta (un grupo de 4 va a dos mesas juntas).
+//   2. La 7, que se guarda para grupos grandes: solo si la fila no tiene sitio a esa hora.
+//   3. Arriba, solo si abajo no hay sitio (para no repartir a los camareros entre plantas).
 
 export type Zona = "baja" | "arriba";
 
@@ -122,13 +127,36 @@ function seSolapan(a0: number, a1: number, b0: number, b1: number): boolean {
   return a0 < b1 && b0 < a1;
 }
 
-/** Cuanto más bajo, mejor encaja la opción para ese grupo. */
-function coste(o: Opcion, personas: number): number {
+type Coste = (o: Opcion, personas: number) => number;
+
+/** Lo que cuenta en cualquier opción: sillas vacías y mesas que hay que juntar. */
+function costeBase(o: Opcion, personas: number): number {
   let c = (o.max - personas) * 2; // sillas vacías
   c += (o.mesas.length - 1) * 3; // juntar mesas cuesta montarlo
-  if (o.tipo === "entera") c += 12; // la 7 entera solo si hace falta
-  if (o.zona === "arriba") c += 40; // arriba solo si abajo no hay sitio (mejor las dos mesas abajo)
+  if (o.tipo === "entera") c += 12; // la 7 entera solo si el grupo no cabe en un extremo
   return c;
+}
+
+// Escalones del orden para sentar (ver arriba). Cada escalón pesa más que cualquier diferencia
+// dentro de otro (como mucho unos 50 puntos), así que el orden fila → 7 → arriba no se salta nunca.
+const ESCALON_7 = 100;
+const ESCALON_ARRIBA = 200;
+
+/** Preferencia del bar, la que se aplica siempre que no deje a nadie sin mesa. Cuanto más bajo, mejor. */
+function coste(o: Opcion, personas: number): number {
+  let c = costeBase(o, personas);
+  if (o.tipo === "extremo" || o.tipo === "entera") c += ESCALON_7; // la 7 se guarda para grupos grandes
+  if (o.zona === "arriba") c += ESCALON_ARRIBA; // arriba solo si abajo no hay sitio
+  return c;
+}
+
+/**
+ * Encaje apretado (el criterio de antes del 19/12/2026): los grupos de 3 a 5 van a un extremo de
+ * la 7 y dejan las mesas de la fila para las parejas, así caben más reservas. Solo se usa cuando
+ * con la preferencia alguien se quedaría sin mesa; después se mejora lo que se pueda (mejorar).
+ */
+function costeEncaje(o: Opcion, personas: number): number {
+  return costeBase(o, personas) + (o.zona === "arriba" ? 40 : 0);
 }
 
 type Ocupacion = Map<string, Array<[number, number, string]>>;
@@ -186,6 +214,12 @@ export function opcionDeMesas(mesas: string[], opciones: Opcion[]): Opcion | nul
  * Coloca todas las reservas. Primero las fijadas a mano; después el resto por hora de llegada
  * (a igual hora, los grupos grandes primero), cada una en la opción que mejor encaja. Si alguna
  * no cabe, prueba a recolocar las anteriores (búsqueda con límite) antes de dejarla sin sitio.
+ *
+ * Prueba dos colocaciones del día, la del orden del bar (fila → 7 → arriba) y la del encaje
+ * apretado de siempre, mejora cada una moviendo a quien se pueda a una opción preferida que esté
+ * libre, y se queda con la que, por este orden: deja a menos gente sin mesa, sube a menos grupos
+ * arriba, usa menos la 7 y deja menos sillas vacías. Así nunca queda peor que antes del 19/12 en
+ * lo primero ni en lo segundo, y la 7 se guarda siempre que no cueste ninguna de las dos cosas.
  */
 export function asignar(reservas: ReservaMotor[], opciones: Opcion[], presupuesto = 6000): Resultado {
   const oc: Ocupacion = new Map();
@@ -204,40 +238,93 @@ export function asignar(reservas: ReservaMotor[], opciones: Opcion[], presupuest
 
   libres.sort((a, b) => a.inicio - b.inicio || b.personas - a.personas || a.id.localeCompare(b.id));
 
-  const candidatas = (r: ReservaMotor) =>
+  const candidatas = (r: ReservaMotor, fc: Coste) =>
     opciones
       .filter((o) => o.max >= r.personas)
-      .sort((a, b) => coste(a, r.personas) - coste(b, r.personas) || a.id.localeCompare(b.id));
+      .sort((a, b) => fc(a, r.personas) - fc(b, r.personas) || a.id.localeCompare(b.id));
 
-  // 1) Pasada rápida: la mejor opción libre para cada una.
-  const rapida = new Map<string, Opcion | null>();
-  const ocR: Ocupacion = new Map([...oc].map(([k, v]) => [k, [...v]]));
-  let sinSitioRapida = 0;
-  for (const r of libres) {
-    const op = candidatas(r).find((o) => libre(ocR, o, r.inicio, r.inicio + r.duracion)) ?? null;
-    if (op) ocupar(ocR, op, r.inicio, r.inicio + r.duracion, r.id);
-    else sinSitioRapida++;
-    rapida.set(r.id, op);
-  }
+  // 1) Pasada rápida: la mejor opción libre para cada una, según el criterio dado.
+  const pasada = (fc: Coste) => {
+    const mapa = new Map<string, Opcion | null>();
+    const ocR = copiar(oc);
+    for (const r of libres) {
+      const op = candidatas(r, fc).find((o) => libre(ocR, o, r.inicio, r.inicio + r.duracion)) ?? null;
+      if (op) ocupar(ocR, op, r.inicio, r.inicio + r.duracion, r.id);
+      mapa.set(r.id, op);
+    }
+    return mapa;
+  };
 
-  let mejor = rapida;
-  let mejorSinSitio = sinSitioRapida;
+  // 2) Mejora: cada una pasa a una opción que el bar prefiera si está libre, sin mover a nadie más
+  //    (y quien se había quedado sin mesa entra si ha quedado un hueco).
+  const mejorar = (mapa: Map<string, Opcion | null>) => {
+    const ocM = copiar(oc);
+    for (const r of libres) {
+      const o = mapa.get(r.id);
+      if (o) ocupar(ocM, o, r.inicio, r.inicio + r.duracion, r.id);
+    }
+    for (let vuelta = 0; vuelta < 5; vuelta++) {
+      let cambio = false;
+      for (const r of libres) {
+        const actual = mapa.get(r.id) ?? null;
+        const tope = actual ? coste(actual, r.personas) : Infinity;
+        if (actual) soltar(ocM, actual, r.id);
+        const otra = candidatas(r, coste).find(
+          (o) => coste(o, r.personas) < tope && libre(ocM, o, r.inicio, r.inicio + r.duracion),
+        );
+        const queda = otra ?? actual;
+        if (queda) ocupar(ocM, queda, r.inicio, r.inicio + r.duracion, r.id);
+        if (otra) {
+          mapa.set(r.id, otra);
+          cambio = true;
+        }
+      }
+      if (!cambio) break;
+    }
+    return mapa;
+  };
 
-  // 2) Si alguna no cabe, búsqueda con vuelta atrás para recolocar.
-  if (sinSitioRapida > 0) {
+  // Puntuación de una colocación del día; se compara en este orden.
+  const puntos = (mapa: Map<string, Opcion | null>) => {
+    let sinMesa = 0, arriba = 0, enLa7 = 0, sillas = 0;
+    for (const r of libres) {
+      const o = mapa.get(r.id);
+      if (!o) sinMesa++;
+      else {
+        if (o.zona === "arriba") arriba++;
+        else if (o.tipo === "extremo" || o.tipo === "entera") enLa7++;
+        sillas += costeBase(o, r.personas);
+      }
+    }
+    return [sinMesa, arriba, enLa7, sillas];
+  };
+  const mejorQue = (a: number[], b: number[]) => {
+    for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return a[i] < b[i];
+    return false;
+  };
+
+  // La del orden del bar, mejorada.
+  const preferida = mejorar(pasada(coste));
+
+  // La de antes del 19/12 tal cual (encaje apretado y, si alguna no cabe, búsqueda con vuelta
+  // atrás para recolocar), mejorada después. Al ser una de las dos candidatas, el resultado
+  // nunca deja a más gente sin mesa ni sube a más grupos arriba que el motor de antes.
+  let apretada = pasada(costeEncaje);
+  let sinApretada = puntos(apretada)[0];
+  if (sinApretada > 0) {
     let nodos = 0;
     const actual = new Map<string, Opcion | null>();
-    const cand = libres.map(candidatas);
+    const cand = libres.map((r) => candidatas(r, costeEncaje));
     const dfs = (i: number, sinSitio: number) => {
-      if (sinSitio >= mejorSinSitio || nodos > presupuesto) return;
+      if (sinSitio >= sinApretada || nodos > presupuesto) return;
       if (i === libres.length) {
-        mejor = new Map(actual);
-        mejorSinSitio = sinSitio;
+        apretada = new Map(actual);
+        sinApretada = sinSitio;
         return;
       }
       const r = libres[i];
       for (const o of cand[i]) {
-        if (nodos > presupuesto || mejorSinSitio === 0) return;
+        if (nodos > presupuesto || sinApretada === 0) return;
         nodos++;
         if (!libre(oc, o, r.inicio, r.inicio + r.duracion)) continue;
         ocupar(oc, o, r.inicio, r.inicio + r.duracion, r.id);
@@ -252,11 +339,16 @@ export function asignar(reservas: ReservaMotor[], opciones: Opcion[], presupuest
     };
     dfs(0, 0);
   }
+  mejorar(apretada);
+
+  const mejor = mejorQue(puntos(apretada), puntos(preferida)) ? apretada : preferida;
 
   for (const [id, op] of mejor) asignacion.set(id, op);
   const sinSitio = reservas.filter((r) => !asignacion.get(r.id)).map((r) => r.id);
   return { asignacion, sinSitio };
 }
+
+const copiar = (oc: Ocupacion): Ocupacion => new Map([...oc].map(([k, v]) => [k, [...v]]));
 
 /** ¿Cabe una reserva nueva sin dejar a nadie sin sitio? */
 export function cabe(existentes: ReservaMotor[], nueva: ReservaMotor, opciones: Opcion[], base?: Resultado): boolean {

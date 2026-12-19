@@ -221,6 +221,26 @@ export async function planDia(fecha: string): Promise<DiaMotor & { resultado: Re
   return { ...dia, resultado: asignar(dia.reservas, dia.opciones) };
 }
 
+/**
+ * Al llegar, la reserva se queda en la mesa que tiene en el planning: el motor ya no la mueve al
+ * recolocar el día (solo recoloca a quien aún no ha llegado). Si ya tenía mesas puestas a mano,
+ * no las toca. Nunca falla: si algo va mal, la llegada queda apuntada igual.
+ */
+export async function fijarMesaAlLlegar(tabla: "reservas" | "reservas_externas", id: string): Promise<void> {
+  try {
+    const sc = createServiceClient();
+    const { data } = await sc.from(tabla).select("fecha, mesas_fijadas").eq("id", id).maybeSingle();
+    const fila = data as { fecha: string; mesas_fijadas: string[] | null } | null;
+    if (!fila || (fila.mesas_fijadas && fila.mesas_fijadas.length)) return;
+    const dia = await cargarDia(fila.fecha, { sc });
+    const op = asignar(dia.reservas, dia.opciones).asignacion.get(id);
+    if (!op) return;
+    await sc.from(tabla).update({ mesas_fijadas: op.mesas }).eq("id", id).is("mesas_fijadas", null);
+  } catch (err) {
+    console.error("[MOTOR] No se pudo dejar fija la mesa al llegar:", err);
+  }
+}
+
 /** El grupo más grande que el motor sabe sentar ese día; por encima, lo decide el bar a mano. */
 export function maxPersonasMotor(opciones: Opcion[]): number {
   return Math.max(...opciones.map((o) => o.max));
