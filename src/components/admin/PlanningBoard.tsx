@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, ChevronRight, X, Plus, Armchair, AlertTriangle, Phone, Type } from "lucide-react";
+import { ChevronLeft, ChevronRight, X, Plus, Armchair, AlertTriangle, Phone, Type, Clock, Map as MapaIcono, LayoutGrid, ClipboardList, Users, Check } from "lucide-react";
 import { addDaysToDate, nowBarcelona } from "@/lib/utils";
 import { duracionPorHora } from "@/lib/motor";
 import { avisosDe, eur, menuCorto, minutosTarde, paisDe, senalADescontar, sinAvisosSistema } from "@/lib/sala";
@@ -24,6 +24,7 @@ import { VistaAhora } from "@/components/admin/planning/VistaAhora";
 import { VistaPlano } from "@/components/admin/planning/VistaPlano";
 import { HojaServicio } from "@/components/admin/planning/HojaServicio";
 import { Buscador } from "@/components/admin/planning/Buscador";
+import { BOTON_OK, BOTON_PELIGRO, BOTON_PRINCIPAL, BOTON_SECUNDARIO, BOTON_SUAVE, TARJETA } from "@/components/admin/planning/ui";
 
 // ── Tipos que manda la página (todo serializable) ─────────────────────────────
 
@@ -77,14 +78,15 @@ export interface PlanningData {
 
 // ── Utilidades ───────────────────────────────────────────────────────────────
 
-const BTN =
-  "inline-flex items-center justify-center h-10 px-3 rounded-lg border border-gray-200 bg-white text-sm font-medium text-gray-900 hover:bg-gray-50 disabled:opacity-50";
-const BTN_MAIN =
-  "inline-flex items-center justify-center h-10 px-4 rounded-lg bg-gray-900 text-sm font-medium text-white hover:bg-gray-800 disabled:opacity-50";
-const BTN_GHOST =
-  "inline-flex items-center justify-center h-10 px-3 rounded-lg text-sm font-medium text-gray-600 hover:bg-gray-100";
+// Botones: ver components/admin/planning/ui.ts (mismo aspecto en todo el panel de sala)
+const BTN = BOTON_SECUNDARIO;
+const BTN_MAIN = BOTON_PRINCIPAL;
+const BTN_GHOST = BOTON_SUAVE;
+const CAMPO =
+  "rounded-xl border-2 border-cdm-linea bg-white px-3 py-2.5 text-base text-cdm-tinta placeholder:text-cdm-gris/70 focus:border-cdm-verde focus:outline-none";
 
 const PX_MIN = 2; // 15 min = 30 px
+const COL_MESA = 108; // ancho de la columna con el nombre de la mesa («Mesa 10» en una línea, también con letra grande)
 const VISTAS = {
   manana: { label: "Mañana", ini: 8 * 60 + 30, fin: 16 * 60 + 30 },
   noche: { label: "Tarde y noche", ini: 16 * 60 + 30, fin: 25 * 60 + 45 },
@@ -93,11 +95,11 @@ const VISTAS = {
 type Vista = keyof typeof VISTAS;
 
 type Modo = "ahora" | "plano" | "planning" | "hoja";
-const MODOS: { id: Modo; label: string; soloHoy?: boolean }[] = [
-  { id: "ahora", label: "Ahora", soloHoy: true },
-  { id: "plano", label: "Plano" },
-  { id: "planning", label: "Planning" },
-  { id: "hoja", label: "Hoja de servicio" },
+const MODOS: { id: Modo; label: string; icono: typeof Clock; soloHoy?: boolean }[] = [
+  { id: "ahora", label: "Ahora", icono: Clock, soloHoy: true },
+  { id: "plano", label: "Plano", icono: MapaIcono },
+  { id: "planning", label: "Planning", icono: LayoutGrid },
+  { id: "hoja", label: "Hoja de servicio", icono: ClipboardList },
 ];
 
 function hhmm(min: number) {
@@ -121,13 +123,27 @@ function fechaLarga(fecha: string) {
 
 const MENUS_SUGERIDOS = ["Carta", "Menú Navidad", "Menú Navidad con bebida", "Menú infantil", "Menú vegetariano"];
 
+/** Barra del planning por estado: esperando (ámbar), sentados (azul), pendiente de validar (borde a rayas). */
 function colorBarra(r: PlanningReserva) {
-  if (r.estado === "pendiente_aprobacion") return "bg-amber-100 border-amber-400 text-amber-900";
-  if (r.estado === "llegado") return "bg-gray-200 border-gray-400 text-gray-800";
-  if (r.fuente === "thefork") return "bg-orange-100 border-orange-400 text-orange-900";
-  if (r.fuente === "whatsapp") return "bg-sky-100 border-sky-500 text-sky-900";
-  if (r.fuente === "walkin") return "bg-slate-100 border-slate-400 text-slate-800";
-  return "bg-emerald-100 border-emerald-500 text-emerald-900";
+  if (r.estado === "pendiente_aprobacion") return "bg-white border-dashed border-llega-borde text-llega-texto";
+  if (r.estado === "llegado") return "bg-sentado-fondo border-sentado-borde text-sentado-texto";
+  return "bg-llega-fondo border-llega-borde text-llega-texto";
+}
+
+/**
+ * Una reserva en varias mesas seguidas del planning (1+2, la 7 entera, 10+11…) se dibuja una sola
+ * vez. Devuelve cuántas filas ocupa el tramo si la fila i es la primera del tramo; 0 si no lo es
+ * (entonces la dibuja la fila de arriba). Un tramo nunca pasa de una planta a otra.
+ */
+function tramoDeFilas(r: PlanningReserva, i: number, mesas: string[]): number {
+  const filas = (r.opcion?.mesas ?? []).map((m) => mesas.indexOf(m)).filter((x) => x >= 0).sort((a, b) => a - b);
+  if (!filas.includes(i)) return 0;
+  const seguida = (a: number, b: number) => b === a + 1 && esArriba(mesas[a]) === esArriba(mesas[b]);
+  const pos = filas.indexOf(i);
+  if (pos > 0 && seguida(filas[pos - 1], i)) return 0;
+  let n = 1;
+  while (pos + n < filas.length && seguida(filas[pos + n - 1], filas[pos + n])) n++;
+  return n;
 }
 
 const leerLocal = (k: string) => {
@@ -160,9 +176,16 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
     return n.getHours() < 6 ? m + 24 * 60 : m;
   })();
 
+  // Franja con la que se abre: hoy, la del servicio en curso; otro día, la que tiene reservas
+  // (si hay a mediodía y por la noche, el día entero, para que no se esconda ninguna).
+  const CORTE = 16 * 60 + 30;
+  const delDia = [...data.reservas, ...data.grandes];
+  const nMediodia = delDia.filter((r) => r.inicio < CORTE).length;
+  const nNoche = delDia.length - nMediodia;
   const vistaInicial: Vista = (() => {
     if (ahoraMin !== null) return ahoraMin < 16 * 60 ? "manana" : "noche";
-    return data.reservas.some((r) => r.inicio >= 16 * 60 + 30) ? "noche" : "todo";
+    if (nMediodia && nNoche) return "todo";
+    return nMediodia ? "manana" : "noche";
   })();
   const [vista, setVista] = useState<Vista>(vistaInicial);
   const [modo, setModo] = useState<Modo>(esHoy ? "ahora" : "planning");
@@ -199,6 +222,7 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
 
   const todas = [...data.reservas, ...data.grandes];
   const totalPersonas = todas.reduce((s, r) => s + r.personas, 0);
+  const fueraDeFranja = todas.filter((r) => r.inicio + r.duracion <= ini || r.inicio >= fin);
 
   // ── Reservas nuevas y las que desaparecen entre un refresco y otro ──
   const conocidas = useRef<Map<string, PlanningReserva> | null>(null);
@@ -273,42 +297,63 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
   return (
     <div className={`px-4 pb-28 pt-4 max-w-[1400px] mx-auto print:p-0 ${grande ? "text-[17px]" : ""}`}>
       {/* Cabecera: día y navegación */}
-      <div className="flex items-center justify-between gap-2 mb-3 print:hidden">
-        <Link href={`/admin/planning/${addDaysToDate(data.fecha, -1)}`} className="p-2 rounded-lg hover:bg-gray-100" aria-label="Día anterior">
-          <ChevronLeft className="h-5 w-5" />
+      <div className="mb-4 flex items-center justify-between gap-2 print:hidden">
+        <Link
+          href={`/admin/planning/${addDaysToDate(data.fecha, -1)}`}
+          className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-cdm-linea bg-white text-cdm-tinta hover:border-cdm-gris"
+          aria-label="Día anterior"
+        >
+          <ChevronLeft className="h-6 w-6" />
         </Link>
         <div className="text-center">
-          <p className="text-xs uppercase tracking-wide text-gray-400">{esHoy ? "Hoy" : "Planning"}</p>
-          <h1 className="text-lg font-semibold">{fechaLarga(data.fecha)}</h1>
-          <p className="text-sm text-gray-500">
-            {todas.length} reservas · {totalPersonas} personas
-            {!esHoy && (
-              <>
-                {" · "}
-                <Link href="/admin/planning" className="underline">Ir a hoy</Link>
-              </>
-            )}
+          {esHoy ? (
+            <p className="mx-auto mb-1 w-fit rounded-full bg-cdm-cobre px-3 py-0.5 text-sm font-bold text-white">Hoy</p>
+          ) : (
+            <Link href="/admin/planning" className="mx-auto mb-1 block w-fit rounded-full border-2 border-cdm-cobre px-3 py-0.5 text-sm font-bold text-cdm-cobre hover:bg-cdm-cobre hover:text-white">
+              Ir a hoy
+            </Link>
+          )}
+          <h1 className="text-xl font-bold text-cdm-tinta sm:text-2xl">{fechaLarga(data.fecha)}</h1>
+          <p className="mt-1 flex items-center justify-center gap-2 text-base text-cdm-gris">
+            <span className="font-bold text-cdm-tinta">{todas.length}</span> {todas.length === 1 ? "reserva" : "reservas"}
+            <span aria-hidden="true">·</span>
+            <Users className="h-4 w-4" aria-hidden="true" />
+            <span className="font-bold text-cdm-tinta">{totalPersonas}</span> personas
           </p>
+          {nMediodia > 0 && nNoche > 0 && (
+            <p className="mt-1 text-sm text-cdm-gris">
+              Mediodía <span className="font-bold text-cdm-tinta">{nMediodia}</span> · Tarde y noche <span className="font-bold text-cdm-tinta">{nNoche}</span>
+            </p>
+          )}
         </div>
-        <Link href={`/admin/planning/${addDaysToDate(data.fecha, 1)}`} className="p-2 rounded-lg hover:bg-gray-100" aria-label="Día siguiente">
-          <ChevronRight className="h-5 w-5" />
+        <Link
+          href={`/admin/planning/${addDaysToDate(data.fecha, 1)}`}
+          className="flex h-12 w-12 items-center justify-center rounded-full border-2 border-cdm-linea bg-white text-cdm-tinta hover:border-cdm-gris"
+          aria-label="Día siguiente"
+        >
+          <ChevronRight className="h-6 w-6" />
         </Link>
       </div>
 
       {/* Pestañas, buscador y letra grande */}
       <div className="mb-3 flex flex-wrap items-center gap-2 print:hidden">
-        <div className="flex rounded-xl border border-gray-200 bg-white p-1" role="tablist" aria-label="Vista del planning">
-          {modos.map((m) => (
-            <button
-              key={m.id}
-              role="tab"
-              aria-selected={modo === m.id}
-              onClick={() => cambiarModo(m.id)}
-              className={`rounded-lg px-3 font-medium ${grande ? "h-11 text-base" : "h-9 text-sm"} ${modo === m.id ? "bg-gray-900 text-white" : "text-gray-700 hover:bg-gray-50"}`}
-            >
-              {m.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap gap-1 rounded-2xl border-2 border-cdm-linea bg-white p-1" role="tablist" aria-label="Vista del planning">
+          {modos.map((m) => {
+            const Icono = m.icono;
+            const activo = modo === m.id;
+            return (
+              <button
+                key={m.id}
+                role="tab"
+                aria-selected={activo}
+                onClick={() => cambiarModo(m.id)}
+                className={`inline-flex items-center gap-2 rounded-xl px-3 font-bold ${grande ? "h-14 text-lg" : "h-12 text-base"} ${activo ? "bg-cdm-verde text-cdm-crema shadow-sm" : "text-cdm-tinta hover:bg-cdm-crema"}`}
+              >
+                <Icono className="h-5 w-5" aria-hidden="true" />
+                {m.label}
+              </button>
+            );
+          })}
         </div>
         <Buscador reservas={todas} onAbrir={setSel} />
         <span className="flex-1" />
@@ -316,33 +361,41 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
           type="button"
           onClick={cambiarGrande}
           aria-pressed={grande}
-          className={`${BTN} ${grande ? "!border-gray-900 !bg-gray-900 !text-white" : ""}`}
+          className={`${BTN} ${grande ? "!border-cdm-verde !bg-cdm-verde !text-cdm-crema" : ""}`}
           title="Letra grande"
         >
-          <Type className="h-4 w-4 mr-1" /> Letra grande
+          <Type className="h-5 w-5" aria-hidden="true" /> Letra grande
         </button>
         {(modo === "planning" || modo === "ahora") && (
-          <button type="button" className={BTN} onClick={() => setVerAlta((v) => !v)}>
-            <Plus className="h-4 w-4 mr-1" /> Apuntar reserva
+          <button
+            type="button"
+            className={verAlta ? BTN : `${BTN} !border-cdm-cobre !text-cdm-cobre hover:!bg-cdm-crema`}
+            onClick={() => setVerAlta((v) => !v)}
+            aria-expanded={verAlta}
+          >
+            <Plus className="h-5 w-5" aria-hidden="true" /> {verAlta ? "Cerrar" : "Apuntar reserva"}
           </button>
         )}
       </div>
 
       {!data.bloqueoActivo && modo !== "hoja" && (
-        <p className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 print:hidden">
+        <p className="mb-3 rounded-xl border-2 border-llega-borde bg-llega-fondo px-4 py-3 text-base text-llega-texto print:hidden">
           El bloqueo de la reserva online está apagado (Ajustes): la web acepta reservas aunque no haya mesa.
         </p>
       )}
 
       {modo !== "hoja" && data.grandes.length > 0 && (
-        <div className="mb-4 rounded-xl border border-indigo-300 bg-indigo-50 p-3">
-          <p className="font-semibold text-indigo-900">Grupos grandes · mesas a mano ({data.grandes.length})</p>
-          <p className="text-sm text-indigo-900 mb-2">
+        <div className="mb-4 rounded-2xl border-2 border-cdm-cobre bg-white p-4">
+          <p className="flex items-center gap-2 text-lg font-bold text-cdm-tinta">
+            <Users className="h-5 w-5 text-cdm-cobre" aria-hidden="true" /> Grupos grandes · mesas a mano
+            <span className="rounded-full bg-cdm-cobre px-2 py-0.5 text-sm text-white">{data.grandes.length}</span>
+          </p>
+          <p className="mb-3 mt-1 text-base text-cdm-gris">
             Más de {data.limiteGrupo} personas: no los coloca el sistema. Valídalos y ponles las mesas tocándolos; hasta entonces no ocupan sitio.
           </p>
           <div className="flex flex-wrap gap-2">
             {data.grandes.map((r) => (
-              <button key={r.id} onClick={() => setSel(r)} className="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 text-sm text-indigo-900">
+              <button key={r.id} onClick={() => setSel(r)} className="min-h-11 rounded-xl border-2 border-cdm-cobre/50 bg-cdm-crema px-3 py-2 text-base font-bold text-cdm-tinta hover:border-cdm-cobre">
                 {r.hora} · {r.nombre} · {r.personas}p · {FUENTE[r.fuente]}
                 {r.estado === "pendiente_aprobacion" ? " · por validar" : ""}
               </button>
@@ -352,16 +405,17 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
       )}
 
       {modo !== "hoja" && sinSitio.length > 0 && (
-        <div className="mb-4 rounded-xl border border-red-300 bg-red-50 p-3">
-          <p className="flex items-center gap-2 font-semibold text-red-800">
-            <AlertTriangle className="h-4 w-4" /> Sin mesa ({sinSitio.length})
+        <div className="mb-4 rounded-2xl border-2 border-tarde-borde bg-tarde-fondo p-4">
+          <p className="flex items-center gap-2 text-lg font-bold text-tarde-texto">
+            <AlertTriangle className="h-5 w-5" aria-hidden="true" /> Sin mesa
+            <span className="rounded-full bg-tarde-fuerte px-2 py-0.5 text-sm text-white">{sinSitio.length}</span>
           </p>
-          <p className="text-sm text-red-800 mb-2">
+          <p className="mb-3 mt-1 text-base text-tarde-texto">
             Con las mesas de hoy no caben. Tócala para sentarla a mano (silla extra, barra…) o cambia la hora con el cliente.
           </p>
           <div className="flex flex-wrap gap-2">
             {sinSitio.map((r) => (
-              <button key={r.id} onClick={() => setSel(r)} className="rounded-lg border border-red-300 bg-white px-3 py-1.5 text-sm text-red-900">
+              <button key={r.id} onClick={() => setSel(r)} className="min-h-11 rounded-xl border-2 border-tarde-borde bg-white px-3 py-2 text-base font-bold text-tarde-texto">
                 {r.hora} · {r.nombre} · {r.personas}p · {FUENTE[r.fuente]}
               </button>
             ))}
@@ -369,7 +423,7 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
         </div>
       )}
 
-      {error && <p className="mb-3 rounded-lg bg-red-50 px-3 py-2 text-sm text-red-800 print:hidden">{error}</p>}
+      {error && <p className="mb-3 rounded-xl border-2 border-tarde-borde bg-tarde-fondo px-4 py-3 text-base font-bold text-tarde-texto print:hidden" role="alert">{error}</p>}
 
       {verAlta && (modo === "planning" || modo === "ahora") && <AltaExterna data={data} onDone={() => { setVerAlta(false); router.refresh(); }} />}
 
@@ -385,18 +439,30 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
             onEstado={(r, e) => estado(r, e)}
             onTerminar={terminar}
             onSentar={sentar}
+            extra={<DondeSentar data={data} esHoy={esHoy} />}
           />
-          <div className="mt-5">
-            <DondeSentar data={data} esHoy={esHoy} />
-          </div>
         </>
       )}
 
       {modo === "plano" && (
-        <VistaPlano data={data} ahoraMin={ahoraMin} grande={grande} pending={pending} onAbrir={setSel} onSentar={sentar} />
+        <VistaPlano
+          data={data}
+          ahoraMin={ahoraMin}
+          horaInicial={nMediodia > nNoche ? "13:30" : "20:30"}
+          grande={grande}
+          pending={pending}
+          onAbrir={setSel}
+          onSentar={sentar}
+        />
       )}
 
-      {modo === "hoja" && <HojaServicio data={data} fechaTexto={fechaLarga(data.fecha)} />}
+      {modo === "hoja" && (
+        <HojaServicio
+          data={data}
+          fechaTexto={fechaLarga(data.fecha)}
+          turnoInicial={ahoraMin !== null ? (ahoraMin < CORTE ? "mediodia" : "noche") : nMediodia && nNoche ? "todo" : nMediodia ? "mediodia" : "noche"}
+        />
+      )}
 
       {modo === "planning" && (
         <>
@@ -406,24 +472,46 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
           <button
             key={v}
             onClick={() => setVista(v)}
-            className={`rounded-full border px-3 py-1.5 text-sm ${vista === v ? "border-gray-900 bg-gray-900 text-white" : "border-gray-200 bg-white"}`}
+            aria-pressed={vista === v}
+            className={`min-h-11 rounded-full border-2 px-4 text-base font-bold ${vista === v ? "border-cdm-verde bg-cdm-verde text-cdm-crema" : "border-cdm-linea bg-white text-cdm-tinta hover:border-cdm-gris"}`}
           >
             {VISTAS[v].label}
           </button>
         ))}
       </div>
 
+      {vista !== "todo" && fueraDeFranja.length > 0 && (
+        <p className="mb-3 flex flex-wrap items-center gap-3 rounded-2xl border-2 border-cdm-cobre bg-white px-4 py-3 text-base text-cdm-tinta" role="status">
+          <span>
+            <span className="font-bold">
+              {fueraDeFranja.length} {fueraDeFranja.length === 1 ? "reserva" : "reservas"} {vista === "noche" ? "de mediodía" : "de la tarde y la noche"}
+            </span>{" "}
+            no {fueraDeFranja.length === 1 ? "sale" : "salen"} en esta franja.
+          </span>
+          <button type="button" className={BTN} onClick={() => setVista("todo")}>Ver todo el día</button>
+        </p>
+      )}
+
       <DondeSentar data={data} esHoy={esHoy} />
 
+      {/* Leyenda: el color dice el estado, igual que en Ahora y en el plano */}
+      <div className="mt-4 flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-cdm-tinta">
+        <span className="inline-flex items-center gap-1.5"><span className="h-4 w-6 rounded border-2 border-llega-borde bg-llega-fondo" />Reservada, aún no ha llegado</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-4 w-6 rounded border-2 border-tarde-fuerte bg-tarde-fondo" />Va tarde</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-4 w-6 rounded border-2 border-sentado-borde bg-sentado-fondo" />Sentados</span>
+        <span className="inline-flex items-center gap-1.5"><span className="h-4 w-6 rounded border-2 border-dashed border-llega-borde bg-white" />Pendiente de validar</span>
+        {esHoy && <span className="inline-flex items-center gap-1.5"><span className="h-4 w-1 rounded bg-cdm-cobre" />Ahora</span>}
+      </div>
+
       {/* Cuadrante: mesas × horas */}
-      <div className="mt-4 rounded-xl border border-gray-200 bg-white overflow-x-auto">
-        <div style={{ width: ancho + 88 }} className="relative">
+      <div className={`mt-2 overflow-x-auto ${TARJETA}`}>
+        <div style={{ width: ancho + COL_MESA }} className="relative">
           {/* Eje de horas */}
-          <div className="flex border-b border-gray-100 sticky top-0 bg-white z-10">
-            <div className="w-[88px] shrink-0" />
-            <div className="relative h-7" style={{ width: ancho }}>
+          <div className="sticky top-0 z-10 flex border-b-2 border-cdm-linea bg-white">
+            <div className="shrink-0" style={{ width: COL_MESA }} />
+            <div className="relative h-9" style={{ width: ancho }}>
               {horasEje.map((m) => (
-                <span key={m} className="absolute top-1 text-[11px] text-gray-500 -translate-x-1/2" style={{ left: (m - ini) * PX_MIN }}>
+                <span key={m} className="absolute top-2 -translate-x-1/2 text-sm font-bold text-cdm-gris" style={{ left: (m - ini) * PX_MIN }}>
                   {hhmm(m)}
                 </span>
               ))}
@@ -433,37 +521,43 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
           {data.mesas.map((mesa, i) => {
             const arriba = esArriba(mesa);
             const primeraDeZona = i === 0 || esArriba(data.mesas[i - 1]) !== arriba;
-            const barras = data.reservas.filter((r) => r.opcion?.mesas.includes(mesa) && r.inicio + r.duracion > ini && r.inicio < fin);
+            const alto = grande ? 64 : 48; // alto de la fila (h-16 / h-12), más 1 px de borde
+            // Una reserva en varias mesas seguidas se dibuja una sola vez: en la primera fila, ocupando todas.
+            const barras = data.reservas
+              .filter((r) => r.opcion?.mesas.includes(mesa) && r.inicio + r.duracion > ini && r.inicio < fin)
+              .map((r) => ({ r, filas: tramoDeFilas(r, i, data.mesas) }))
+              .filter((b) => b.filas > 0);
             return (
               <div key={mesa}>
                 {primeraDeZona && (
                   arriba ? (
-                    <div className="border-y border-indigo-200 bg-indigo-100 px-3 py-1.5 text-sm" style={{ width: 88 + ancho }}>
+                    <div className="border-y-2 border-cdm-arribaFuerte bg-cdm-arribaFuerte/70 px-3 py-2" style={{ width: COL_MESA + ancho }}>
                       <span className="sticky left-3">
-                        <span className="font-semibold text-indigo-900">Planta de arriba</span>
-                        <span className="ml-2 text-xs text-indigo-700">se usa cuando abajo no hay sitio</span>
+                        <span className="text-base font-bold text-cdm-tinta">Planta de arriba</span>
+                        <span className="ml-2 text-sm text-cdm-gris">se usa cuando abajo no hay sitio</span>
                       </span>
                     </div>
                   ) : (
-                    <div className="border-b border-stone-200 bg-stone-100 px-3 py-1.5 text-sm" style={{ width: 88 + ancho }}>
-                      <span className="sticky left-3 font-semibold text-stone-800">Planta baja</span>
+                    <div className="border-b-2 border-cdm-linea bg-cdm-crema px-3 py-2" style={{ width: COL_MESA + ancho }}>
+                      <span className="sticky left-3 text-base font-bold text-cdm-tinta">Planta baja</span>
                     </div>
                   )
                 )}
-                <div className={`flex border-b ${arriba ? "border-indigo-100 bg-indigo-50" : "border-gray-50 bg-white"}`}>
+                <div className={`flex border-b ${arriba ? "border-cdm-arribaFuerte bg-cdm-arriba" : "border-cdm-linea/70 bg-white"}`}>
                   <div
-                    className={`w-[88px] shrink-0 px-3 py-2 font-medium sticky left-0 z-[5] border-r ${grande ? "text-base" : "text-sm"} ${arriba ? "bg-indigo-50 border-indigo-100 text-indigo-900" : "bg-white border-gray-100 text-gray-700"}`}
+                    className={`shrink-0 whitespace-nowrap px-3 py-2 font-bold sticky left-0 z-[5] border-r-2 ${grande ? "text-lg" : "text-base"} ${arriba ? "bg-cdm-arriba border-cdm-arribaFuerte text-cdm-tinta" : "bg-white border-cdm-linea text-cdm-tinta"}`}
+                    style={{ width: COL_MESA }}
                   >
                     {etiquetaMesa(mesa)}
                   </div>
                   <div className={`relative ${grande ? "h-16" : "h-12"}`} style={{ width: ancho }}>
                     {horasEje.map((m) => (
-                      <span key={m} className="absolute top-0 bottom-0 w-px bg-gray-100" style={{ left: (m - ini) * PX_MIN }} />
+                      <span key={m} className="absolute top-0 bottom-0 w-px bg-cdm-linea/70" style={{ left: (m - ini) * PX_MIN }} />
                     ))}
                     {ahoraMin !== null && ahoraMin >= ini && ahoraMin <= fin && (
-                      <span className="absolute top-0 bottom-0 w-0.5 bg-red-500/70 z-[4]" style={{ left: (ahoraMin - ini) * PX_MIN }} />
+                      <span className="absolute top-0 bottom-0 w-1 -translate-x-1/2 rounded-full bg-cdm-cobre z-[2]" style={{ left: (ahoraMin - ini) * PX_MIN }} />
                     )}
-                    {barras.map((r) => {
+                    {barras.map(({ r, filas }) => {
                       const left = (Math.max(r.inicio, ini) - ini) * PX_MIN;
                       const right = (Math.min(r.inicio + r.duracion, fin) - ini) * PX_MIN;
                       const w = Math.max(right - left - 2, 24);
@@ -473,22 +567,23 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
                       const pais = paisDe(r.telefono, r.idioma);
                       const descontar = senalADescontar(r.pago, r.senal);
                       const tarde = minutosTarde(r.estado, r.inicio, ahoraMin);
+                      const varias = r.opcion && r.opcion.mesas.length > 1;
                       const linea2 = [
-                        `${r.personas}p`,
-                        r.opcion && r.opcion.mesas.length > 1 ? r.opcion.mesas.join("+") : null,
+                        `${r.personas} p`,
+                        varias ? `Mesas ${r.opcion!.mesas.join("+")}` : null,
                         r.menu ? menuCorto(r.menu) : null,
                         av.vegetariano ? "🌱" : null,
                         av.celebracion ? "🎂" : null,
                         pais,
-                        notasTxt ? `📝 ${notasTxt}` : null,
+                        filas === 1 && notasTxt ? `📝 ${notasTxt}` : null,
                         r.fuente === "thefork" || r.fuente === "whatsapp" || r.fuente === "telefono" ? FUENTE[r.fuente] : null,
                       ].filter(Boolean).join(" · ");
                       return (
                         <button
                           key={r.id}
                           onClick={() => setSel(r)}
-                          className={`absolute top-1 bottom-1 rounded-md px-2 text-left leading-tight overflow-hidden ${grande ? "text-sm" : "text-xs"} ${colorBarra(r)} ${tarde ? "border-2 !border-red-500" : "border"} ${esNueva(r.id) ? "ring-2 ring-fuchsia-500" : ""}`}
-                          style={{ left: left + 1, width: w }}
+                          className={`absolute top-1 z-[3] flex flex-col justify-center rounded-lg px-2 text-left leading-tight overflow-hidden shadow-sm ${grande ? "text-base" : "text-sm"} ${tarde ? "border-2 border-tarde-fuerte bg-tarde-fondo text-tarde-texto" : `border-2 ${colorBarra(r)}`} ${esNueva(r.id) ? "ring-2 ring-fuchsia-500 ring-offset-1" : ""}`}
+                          style={{ left: left + 1, width: w, height: filas * (alto + 1) - 9 }}
                           title={[
                             `${r.hora} · ${r.nombre} · ${r.personas}p`,
                             r.menu,
@@ -497,25 +592,26 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
                             notasTxt || null,
                           ].filter(Boolean).join(" · ")}
                         >
-                          <span className={`flex items-center gap-1 ${grande ? "mt-1" : "mt-0.5"}`}>
-                            {tarde > 0 && <span className="shrink-0 rounded bg-red-600 px-1 font-semibold text-white">⏰ {tarde}′</span>}
-                            <span className="min-w-0 truncate"><span className="font-semibold">{r.hora}</span> {r.nombre}</span>
+                          <span className="flex items-center gap-1">
+                            {tarde > 0 && <span className="shrink-0 rounded bg-tarde-fuerte px-1 font-bold text-white">⏰ {tarde}′</span>}
+                            <span className="min-w-0 truncate"><span className="font-bold">{r.hora}</span> <span className="font-bold">{r.nombre}</span></span>
                             <span className="flex-1" />
-                            {av.alergia && <span className="shrink-0 rounded bg-red-600 px-1 font-semibold text-white">{corta ? "⚠️" : "⚠️ alergia"}</span>}
+                            {av.alergia && <span className="shrink-0 rounded bg-tarde-fuerte px-1 font-bold text-white">{corta ? "⚠️" : "⚠️ alergia"}</span>}
                             {r.fijada && r.estado !== "llegado" && <span className="shrink-0">📌</span>}
                             {r.pago === "pendiente" && (
-                              <span className="shrink-0 rounded bg-red-100 px-1 font-semibold text-red-700">
+                              <span className="shrink-0 rounded bg-white px-1 font-bold text-tarde-fuerte">
                                 {corta ? "💶" : `💶 ${r.senal != null ? `${eur(r.senal)} € ` : ""}sin pagar`}
                               </span>
                             )}
                             {descontar !== null && (
-                              <span className="shrink-0 rounded bg-white/70 px-1 font-semibold text-emerald-800">{corta ? "✓" : `✓ −${eur(descontar)} €`}</span>
+                              <span className="shrink-0 rounded bg-white px-1 font-bold text-libre-texto">{corta ? "✓" : `✓ −${eur(descontar)} €`}</span>
                             )}
                             {r.pago === "pagado" && descontar === null && (
-                              <span className="shrink-0 rounded bg-white/70 px-1 font-semibold text-emerald-800">✓</span>
+                              <span className="shrink-0 rounded bg-white px-1 font-bold text-libre-texto">✓</span>
                             )}
                           </span>
                           <span className="block truncate">{linea2}</span>
+                          {filas > 1 && notasTxt && <span className="mt-0.5 block truncate">📝 {notasTxt}</span>}
                         </button>
                       );
                     })}
@@ -528,36 +624,24 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
       </div>
 
       {/* Lo que la web ya no ofrece */}
-      <div className="mt-4 rounded-xl border border-gray-200 bg-white p-3">
-        <p className="font-semibold mb-1">Horas que la web ya no ofrece</p>
-        <ul className="text-sm text-gray-700 space-y-1">
+      <div className={`mt-4 p-4 ${TARJETA}`}>
+        <p className="mb-2 text-lg font-bold text-cdm-tinta">Horas que la web ya no ofrece</p>
+        <ul className="space-y-1 text-base text-cdm-tinta">
           {data.sinMesa.map((s) => (
             <li key={s.personas}>
-              <span className="font-medium">{s.personas} personas:</span>{" "}
-              {s.tramos.length ? s.tramos.join(" · ") : "ninguna, hay mesa todo el día"}
+              <span className="font-bold">{s.personas} personas:</span>{" "}
+              {s.tramos.length ? s.tramos.join(" · ") : <span className="text-libre-texto">ninguna, hay mesa todo el día</span>}
             </li>
           ))}
         </ul>
-        <p className="mt-2 text-xs text-gray-500">
+        <p className="mt-3 text-sm text-cdm-gris">
           Duraciones: desayuno {data.duraciones.desayuno} min, comida {data.duraciones.comida}, tarde {data.duraciones.tarde}, cena {data.duraciones.cena}, madrugada {data.duraciones.noche} (se cambian en Ajustes). La terraza no entra en el planning.
         </p>
       </div>
 
-      <p className="mt-3 text-xs text-gray-500">
-        <span className="inline-block w-3 h-3 rounded bg-emerald-100 border border-emerald-500 align-middle mr-1" /> Web
-        <span className="inline-block w-3 h-3 rounded bg-orange-100 border border-orange-400 align-middle mx-1 ml-3" /> TheFork
-        <span className="inline-block w-3 h-3 rounded bg-sky-100 border border-sky-500 align-middle mx-1 ml-3" /> WhatsApp
-        <span className="inline-block w-3 h-3 rounded bg-amber-100 border border-amber-400 align-middle mx-1 ml-3" /> Pendiente
-        <span className="inline-block w-3 h-3 rounded bg-gray-200 border border-gray-400 align-middle mx-1 ml-3" /> Ha llegado
-        <span className="ml-3">⏰ va tarde</span>
-        <span className="ml-3">⚠️ alergia</span>
-        <span className="ml-3">🌱 vegetariano</span>
-        <span className="ml-3">🎂 celebración</span>
-        <span className="ml-3">💶 señal sin pagar</span>
-        <span className="ml-3">✓ −24 € señal pagada: descontar al cobrar</span>
-        <span className="ml-3">📝 peculiaridades</span>
-        <span className="ml-3">📌 mesa puesta a mano</span>
-        <span className="ml-3"><span className="inline-block w-3 h-3 rounded ring-2 ring-fuchsia-500 align-middle mr-1" />nueva</span>
+      <p className="mt-3 text-sm text-cdm-gris">
+        ⏰ va tarde · ⚠️ alergia · 🌱 vegetariano · 🎂 celebración · 💶 señal sin pagar · ✓ −24 € señal pagada: descontar al cobrar · 📝 peculiaridades · 📌 mesa puesta a mano ·{" "}
+        <span className="inline-block h-3 w-3 rounded ring-2 ring-fuchsia-500 align-middle" /> nueva
       </p>
         </>
       )}
@@ -570,10 +654,10 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
               key={a.id}
               type="button"
               onClick={() => setAvisos((x) => x.filter((y) => y.id !== a.id))}
-              className={`rounded-xl px-4 py-3 text-left text-sm font-medium shadow-lg ${a.tipo === "nueva" ? "bg-fuchsia-600 text-white" : "bg-gray-900 text-white"}`}
+              className={`rounded-2xl px-4 py-3 text-left text-base font-bold shadow-xl ${a.tipo === "nueva" ? "bg-fuchsia-700 text-white" : "bg-cdm-tinta text-white"}`}
             >
               {a.texto}
-              <span className="block text-xs font-normal opacity-80">Toca para quitar</span>
+              <span className="block text-sm font-normal opacity-90">Toca para quitar</span>
             </button>
           ))}
         </div>
@@ -658,10 +742,11 @@ function DondeSentar({ data, esHoy }: { data: PlanningData; esHoy: boolean }) {
   }
 
   return (
-    <div className="rounded-xl border border-gray-200 bg-white p-3">
-      <p className="flex items-center gap-2 font-semibold mb-2">
-        <Armchair className="h-4 w-4" /> ¿Dónde siento a…?
+    <div className={`p-4 ${TARJETA}`}>
+      <p className="mb-1 flex items-center gap-2 text-xl font-bold text-cdm-tinta">
+        <Armchair className="h-6 w-6 text-libre-fuerte" aria-hidden="true" /> ¿Dónde siento a…?
       </p>
+      <p className="mb-3 text-base text-cdm-gris">Para quien entra sin reserva: toca cuántos son.</p>
       <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Cuántas personas son">
         {[1, 2, 3, 4, 5, 6].map((n) => (
           <button
@@ -670,31 +755,31 @@ function DondeSentar({ data, esHoy }: { data: PlanningData; esHoy: boolean }) {
             onClick={() => elegir(n)}
             disabled={cargando}
             aria-pressed={personas === n}
-            className={`h-11 min-w-11 rounded-lg border px-3 text-base font-semibold ${
-              personas === n ? "border-gray-900 bg-gray-900 text-white" : "border-gray-200 bg-white text-gray-900"
+            className={`h-14 min-w-14 rounded-xl border-2 px-3 text-2xl font-bold ${
+              personas === n ? "border-cdm-verde bg-cdm-verde text-cdm-crema" : "border-cdm-linea bg-white text-cdm-tinta hover:border-cdm-gris"
             }`}
           >
             {n}
           </button>
         ))}
-        <div className="flex items-center rounded-lg border border-gray-200">
-          <button type="button" className="h-11 px-3 text-lg" onClick={() => cambiar(-1)} aria-label="Una persona menos">−</button>
-          <span className="w-16 text-center text-sm">{personas} pers.</span>
-          <button type="button" className="h-11 px-3 text-lg" onClick={() => cambiar(1)} aria-label="Una persona más">+</button>
+        <div className="flex items-center rounded-xl border-2 border-cdm-linea bg-white">
+          <button type="button" className="h-14 px-4 text-2xl font-bold text-cdm-tinta" onClick={() => cambiar(-1)} aria-label="Una persona menos">−</button>
+          <span className="w-20 text-center text-base font-bold text-cdm-tinta">{personas} pers.</span>
+          <button type="button" className="h-14 px-4 text-2xl font-bold text-cdm-tinta" onClick={() => cambiar(1)} aria-label="Una persona más">+</button>
         </div>
       </div>
       {esHoy ? (
         <div className="mt-3 flex flex-wrap items-center gap-3">
-          <button type="button" className={`${BTN_MAIN} text-base`} onClick={() => buscar(personas, null)} disabled={cargando}>
-            Ahora · buscar mesa
+          <button type="button" className={`${BTN_MAIN} min-h-14 px-6 text-lg`} onClick={() => buscar(personas, null)} disabled={cargando}>
+            <Clock className="h-5 w-5" aria-hidden="true" /> Ahora · buscar mesa
           </button>
-          <label className="flex items-center gap-2 text-sm text-gray-600">
+          <label className="flex items-center gap-2 text-base text-cdm-gris">
             o para más tarde
             <select
               value=""
               onChange={(e) => e.target.value && buscar(personas, e.target.value)}
               disabled={cargando}
-              className="rounded-lg border border-gray-200 bg-white px-2 py-2 text-sm"
+              className={CAMPO}
             >
               <option value="">elegir hora…</option>
               {data.slots.map((s) => (
@@ -705,7 +790,7 @@ function DondeSentar({ data, esHoy }: { data: PlanningData; esHoy: boolean }) {
         </div>
       ) : (
         <div className="mt-3 flex flex-wrap items-center gap-2">
-          <select value={hora} onChange={(e) => setHora(e.target.value)} className="rounded-lg border border-gray-200 px-2 py-2 text-sm">
+          <select value={hora} onChange={(e) => setHora(e.target.value)} className={CAMPO} aria-label="Hora">
             {data.slots.map((s) => (
               <option key={s} value={s}>{s}</option>
             ))}
@@ -713,37 +798,40 @@ function DondeSentar({ data, esHoy }: { data: PlanningData; esHoy: boolean }) {
           <button type="button" className={BTN_MAIN} onClick={() => buscar(personas, hora)} disabled={cargando}>Buscar mesa</button>
         </div>
       )}
-      {cargando && <p className="mt-2 text-sm text-gray-500">Buscando…</p>}
-      {msg && <p className="mt-2 text-sm text-gray-700">{msg}</p>}
+      {cargando && <p className="mt-3 text-base text-cdm-gris">Buscando…</p>}
+      {msg && <p className="mt-3 text-base font-bold text-cdm-tinta" role="status">{msg}</p>}
       {res && !cargando && (
-        <div className="mt-3">
-          <p className="mb-2 text-sm font-medium text-gray-800">
+        <div className="mt-4">
+          <p className="mb-2 text-base font-bold text-cdm-tinta">
             {res.ahora ? `Ahora (${res.hora}), para ${res.personas}:` : `A las ${res.hora}, para ${res.personas}:`}
           </p>
           {res.sitios.length === 0 ? (
-            <p className="text-sm text-red-700">
+            <p className="rounded-xl border-2 border-tarde-borde bg-tarde-fondo px-4 py-3 text-base font-bold text-tarde-texto">
               {res.ahora ? `Ahora no hay mesa para ${res.personas}.` : `A las ${res.hora} no hay mesa para ${res.personas}.`}
             </p>
           ) : (
             <ul className="space-y-2">
               {res.sitios.map((s) => (
-                <li key={s.opcionId} className="flex items-center justify-between gap-2 rounded-lg border border-gray-100 px-3 py-2">
-                  <span className="text-sm">
-                    <span className="font-medium">{s.nombre}</span>{" "}
-                    <span className="text-gray-500">
+                <li
+                  key={s.opcionId}
+                  className={`flex items-center justify-between gap-3 rounded-xl border-2 px-4 py-3 ${s.completo ? "border-libre-borde bg-libre-fondo" : "border-llega-borde bg-llega-fondo"}`}
+                >
+                  <span>
+                    <span className="block text-lg font-bold text-cdm-tinta">{s.nombre}</span>
+                    <span className={`text-base ${s.completo ? "text-libre-texto" : "font-bold text-llega-texto"}`}>
                       {s.libreHasta ? `libre hasta las ${s.libreHasta}` : "libre el resto del día"}
-                      {!s.completo && " (poco rato)"}
+                      {!s.completo && " · poco rato"}
                     </span>
                   </span>
                   {res.ahora && (
-                    <button type="button" className={BTN} onClick={() => sentar(s)} disabled={cargando}>Sentar aquí</button>
+                    <button type="button" className={BOTON_OK} onClick={() => sentar(s)} disabled={cargando}>Sentar aquí</button>
                   )}
                 </li>
               ))}
             </ul>
           )}
           {!res.ahora && res.sitios.length > 0 && (
-            <p className="mt-2 text-xs text-gray-500">Es para ver el hueco. Para guardarla, «Apuntar reserva».</p>
+            <p className="mt-2 text-sm text-cdm-gris">Es para ver el hueco. Para guardarla, «Apuntar reserva».</p>
           )}
         </div>
       )}
@@ -781,10 +869,12 @@ function AltaExterna({ data, onDone }: { data: PlanningData; onDone: () => void 
     else setErr(`No se pudo guardar (${r.error}).`);
   }
 
-  const CAMPO = "rounded-lg border border-gray-200 px-2 py-2 text-sm";
   return (
-    <div className="mb-3 rounded-xl border border-orange-200 bg-orange-50/50 p-3">
-      <p className="font-semibold mb-2">Añadir reserva que no entró por la web</p>
+    <div className={`mb-4 border-2 !border-cdm-cobre p-4 ${TARJETA}`}>
+      <p className="mb-1 flex items-center gap-2 text-xl font-bold text-cdm-tinta">
+        <Plus className="h-6 w-6 text-cdm-cobre" aria-hidden="true" /> Apuntar reserva
+      </p>
+      <p className="mb-3 text-base text-cdm-gris">Las que no entran por la web: WhatsApp, TheFork o teléfono.</p>
       <div className="grid grid-cols-2 sm:grid-cols-6 gap-2">
         <select value={fuente} onChange={(e) => setFuente(e.target.value as "thefork" | "telefono" | "whatsapp")} className={CAMPO} aria-label="Canal">
           <option value="whatsapp">WhatsApp</option>
@@ -808,9 +898,9 @@ function AltaExterna({ data, onDone }: { data: PlanningData; onDone: () => void 
         <input placeholder="Señal €" inputMode="decimal" value={senal} onChange={(e) => setSenal(e.target.value.replace(",", ".").replace(/[^\d.]/g, ""))} className={CAMPO} aria-label="Señal en euros" />
         <input placeholder="Peculiaridades: alergias, vegetarianos, trona, cumpleaños… (opcional)" value={notas} onChange={(e) => setNotas(e.target.value)} className={`${CAMPO} col-span-2 sm:col-span-6`} />
       </div>
-      {err && <p className="mt-2 text-sm text-red-700">{err}</p>}
-      <div className="mt-2 flex gap-2">
-        <button type="button" className={BTN_MAIN} onClick={guardar} disabled={guardando}>Guardar</button>
+      {err && <p className="mt-3 rounded-xl border-2 border-tarde-borde bg-tarde-fondo px-4 py-2 text-base font-bold text-tarde-texto" role="alert">{err}</p>}
+      <div className="mt-3 flex gap-2">
+        <button type="button" className={BTN_MAIN} onClick={guardar} disabled={guardando}>Guardar reserva</button>
         <button type="button" className={BTN_GHOST} onClick={onDone}>Cancelar</button>
       </div>
     </div>
@@ -880,33 +970,41 @@ function Detalle({
   const porDefecto = duracionPorHora(r.hora, data.duraciones);
   const enCurso = esHoyR && ahoraMin! >= r.inicio && ahoraMin! < r.inicio + r.duracion;
   return (
-    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-black/30" onClick={onClose}>
-      <div className="w-full sm:max-w-lg max-h-[85vh] overflow-y-auto rounded-t-2xl sm:rounded-2xl bg-white p-4" onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-start justify-between gap-2">
-          <div>
-            <p className="text-lg font-semibold">{r.nombre}</p>
-            <p className="text-sm text-gray-600">
-              {r.hora}–{hhmm(r.inicio + r.duracion)} · {r.personas} personas · {FUENTE[r.fuente]}
-              {r.estado === "pendiente_aprobacion" ? " · pendiente" : r.estado === "llegado" ? " · ha llegado" : ""}
+    <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-cdm-tinta/50" onClick={onClose}>
+      <div className="w-full sm:max-w-xl max-h-[88vh] overflow-y-auto rounded-t-3xl sm:rounded-3xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+        {/* Cabecera de color según el estado: se ve de un vistazo si está sentada, llega o va tarde */}
+        <div className={`flex items-start justify-between gap-3 rounded-t-3xl border-b-2 px-5 py-4 ${tarde > 0 ? "border-tarde-borde bg-tarde-fondo" : r.estado === "llegado" ? "border-sentado-borde bg-sentado-fondo" : "border-llega-borde bg-llega-fondo"}`}>
+          <div className="min-w-0">
+            <p className={`mb-1 w-fit rounded-full px-2.5 py-0.5 text-sm font-bold text-white ${tarde > 0 ? "bg-tarde-fuerte" : r.estado === "llegado" ? "bg-sentado-fuerte" : "bg-llega-fuerte"}`}>
+              {tarde > 0 ? `Va ${tarde} min tarde` : r.estado === "llegado" ? "Sentados" : r.estado === "pendiente_aprobacion" ? "Pendiente de validar" : "Aún no ha llegado"}
             </p>
-            {tarde > 0 && <p className="mt-1 text-sm font-semibold text-red-700">⏰ Va {tarde} min tarde</p>}
+            <p className="text-2xl font-bold text-cdm-tinta">{r.nombre}</p>
+            <p className="mt-0.5 text-base text-cdm-tinta">
+              <span className="font-bold">{r.hora}–{hhmm(r.inicio + r.duracion)}</span> · {r.personas} personas · {FUENTE[r.fuente]}
+              {r.opcion ? <> · <span className="font-bold">{r.opcion.nombre}</span></> : null}
+            </p>
             {r.telefono && (
-              <a href={`tel:${r.telefono.replace(/[^\d+]/g, "")}`} className="mt-1 inline-flex items-center gap-1 text-sm font-medium text-gray-900 underline">
-                <Phone className="h-4 w-4" /> {r.telefono}
+              <a href={`tel:${r.telefono.replace(/[^\d+]/g, "")}`} className="mt-1 inline-flex min-h-11 items-center gap-2 text-lg font-bold text-cdm-verde underline">
+                <Phone className="h-5 w-5" aria-hidden="true" /> {r.telefono}
               </a>
             )}
-            <div className="mt-2"><ChipsAvisos r={r} /></div>
-            {av.alergia && (
-              <p className="mt-2 rounded-lg bg-red-600 px-3 py-2 text-sm font-semibold text-white">⚠️ {notasDe(r) || av.alergia}</p>
-            )}
-            {r.tipo === "app" && r.notas && !av.alergia && <p className="mt-1 text-sm text-gray-700">Nota del cliente: “{r.notas}”</p>}
           </div>
-          <button onClick={onClose} className="p-1 rounded hover:bg-gray-100" aria-label="Cerrar"><X className="h-5 w-5" /></button>
+          <button onClick={onClose} className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/80 text-cdm-tinta hover:bg-white" aria-label="Cerrar">
+            <X className="h-6 w-6" />
+          </button>
         </div>
+        <div className="p-5">
+        <ChipsAvisos r={r} grande />
+        {av.alergia && (
+          <p className="mt-3 rounded-xl bg-tarde-fuerte px-4 py-3 text-base font-bold text-white">⚠️ {notasDe(r) || av.alergia}</p>
+        )}
+        {r.tipo === "app" && r.notas && !av.alergia && <p className="mt-2 text-base text-cdm-tinta">Nota del cliente: “{r.notas}”</p>}
 
-        <div className="mt-3 flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2 [&:not(:first-child)]:mt-4">
           {r.fuente !== "walkin" && r.estado !== "llegado" && (
-            <button type="button" className={`${BTN} !border-emerald-600 !bg-emerald-600 !text-white`} disabled={pending} onClick={() => onEstado("llegado")}>Ha llegado</button>
+            <button type="button" className={`${BOTON_OK} min-h-12 px-6 text-lg`} disabled={pending} onClick={() => onEstado("llegado")}>
+              <Check className="h-5 w-5" aria-hidden="true" /> Ha llegado
+            </button>
           )}
           {r.estado === "llegado" && r.fuente !== "walkin" && (
             <button type="button" className={BTN} disabled={pending} onClick={() => onEstado("confirmada")}>No ha llegado aún</button>
@@ -918,10 +1016,10 @@ function Detalle({
             <button type="button" className={BTN} disabled={pending} onClick={onDevolver}>Aún no se han ido (devolver la mesa)</button>
           )}
           {r.fuente !== "walkin" && r.estado !== "llegado" && (
-            <BotonConfirmar className={BTN} disabled={pending} onConfirm={() => onEstado("no_show")}>No vino</BotonConfirmar>
+            <BotonConfirmar className={BOTON_PELIGRO} disabled={pending} onConfirm={() => onEstado("no_show")}>No vino</BotonConfirmar>
           )}
           {r.tipo === "externa" && (
-            <BotonConfirmar className={BTN} disabled={pending} onConfirm={onCancelarExterna}>Cancelada</BotonConfirmar>
+            <BotonConfirmar className={BOTON_PELIGRO} disabled={pending} onConfirm={onCancelarExterna}>Cancelada</BotonConfirmar>
           )}
           {r.tipo === "app" && data.rol === "admin" && (
             <Link href={`/admin/dia/${data.fecha}`} className={BTN}>
@@ -930,15 +1028,15 @@ function Detalle({
           )}
         </div>
 
-        <div className="mt-3 rounded-xl border border-gray-200 p-3">
-          <p className="text-sm font-medium mb-2">Menú, pago y peculiaridades</p>
+        <div className="mt-5 rounded-2xl border-2 border-cdm-linea bg-cdm-fondo/60 p-4">
+          <p className="mb-3 text-lg font-bold text-cdm-tinta">Menú, pago y peculiaridades</p>
           <div className="grid grid-cols-2 gap-2">
             <input
               list="menus-sugeridos"
               placeholder="Menú (p. ej. Menú Navidad con bebida)"
               value={menu}
               onChange={(e) => setMenu(e.target.value)}
-              className="col-span-2 rounded-lg border border-gray-200 px-2 py-2 text-sm"
+              className={`col-span-2 ${CAMPO}`}
             />
             <datalist id="menus-sugeridos">
               {MENUS_SUGERIDOS.map((m) => <option key={m} value={m} />)}
@@ -946,7 +1044,7 @@ function Detalle({
             <select
               value={pago ?? ""}
               onChange={(e) => setPago((e.target.value || null) as PlanningReserva["pago"])}
-              className={`rounded-lg border px-2 py-2 text-sm ${pago === "pendiente" ? "border-red-300 bg-red-50 text-red-800" : pago === "pagado" ? "border-emerald-300 bg-emerald-50 text-emerald-800" : "border-gray-200"}`}
+              className={`${CAMPO} ${pago === "pendiente" ? "!border-tarde-borde !bg-tarde-fondo !text-tarde-texto font-bold" : pago === "pagado" ? "!border-libre-borde !bg-libre-fondo !text-libre-texto font-bold" : ""}`}
             >
               <option value="">Pago: sin indicar</option>
               <option value="sin_senal">Sin señal</option>
@@ -958,19 +1056,19 @@ function Detalle({
               placeholder="Señal €"
               value={senal}
               onChange={(e) => setSenal(e.target.value.replace(",", ".").replace(/[^\d.]/g, ""))}
-              className="rounded-lg border border-gray-200 px-2 py-2 text-sm"
+              className={CAMPO}
             />
             <textarea
               placeholder="Peculiaridades: alergias, vegetarianos, trona, celebración…"
               value={notasEd}
               onChange={(e) => setNotasEd(e.target.value)}
               rows={2}
-              className="col-span-2 rounded-lg border border-gray-200 px-2 py-2 text-sm"
+              className={`col-span-2 ${CAMPO}`}
             />
           </div>
           <button
             type="button"
-            className={`${BTN_MAIN} mt-2`}
+            className={`${BTN_MAIN} mt-3`}
             disabled={pending}
             onClick={() => {
               const n = senal.trim() === "" ? null : Number(senal);
@@ -981,8 +1079,9 @@ function Detalle({
           </button>
         </div>
 
-        <p className="mt-3 text-sm">
-          Mesa: <span className="font-medium">{r.opcion ? r.opcion.nombre : "sin mesa"}</span>
+        <p className="mt-5 text-lg font-bold text-cdm-tinta">Mesa</p>
+        <p className="mt-1 text-base text-cdm-tinta">
+          <span className="font-bold">{r.opcion ? r.opcion.nombre : "sin mesa"}</span>
           {r.fijada && r.estado === "llegado"
             ? " (ya están sentados: no se mueve)"
             : r.fijada
@@ -993,7 +1092,7 @@ function Detalle({
         </p>
 
         {r.grande && (
-          <p className="mt-3 rounded-lg bg-indigo-50 px-3 py-2 text-sm text-indigo-900">
+          <p className="mt-3 rounded-xl border-2 border-cdm-cobre bg-cdm-crema px-4 py-3 text-base text-cdm-tinta">
             Grupo grande: las mesas se ponen a mano.
             {r.tipo === "app" && r.estado === "pendiente_aprobacion" && data.rol === "admin" && (
               <>
@@ -1005,8 +1104,8 @@ function Detalle({
         )}
 
         {!ninguna && !(r.grande && libres.length === 0) && (
-          <p className="mt-3 mb-1 text-sm font-medium">
-            {libres.length ? `Libres de ${r.hora} a ${hhmm(fin)}:` : `No queda ninguna mesa libre de ${r.hora} a ${hhmm(fin)}.`}
+          <p className="mb-2 mt-3 text-base font-bold text-cdm-tinta">
+            {libres.length ? `Cambiar a una libre de ${r.hora} a ${hhmm(fin)}:` : `No queda ninguna mesa libre de ${r.hora} a ${hhmm(fin)}.`}
           </p>
         )}
         <div className="flex flex-wrap gap-2">
@@ -1015,35 +1114,35 @@ function Detalle({
               key={o.id}
               disabled={pending}
               onClick={() => onFijar(o.mesas)}
-              className={`min-h-[40px] rounded-lg border px-3 py-1.5 text-sm ${r.opcion?.id === o.id ? "border-gray-900 bg-gray-900 text-white" : "border-emerald-300 bg-emerald-50 text-emerald-900"}`}
+              className={`min-h-11 rounded-xl border-2 px-3 py-1.5 text-base font-bold ${r.opcion?.id === o.id ? "border-cdm-verde bg-cdm-verde text-cdm-crema" : "border-libre-borde bg-libre-fondo text-libre-texto hover:border-libre-fuerte"}`}
             >
-              {o.nombre} <span className="text-xs opacity-70">({o.max})</span>
+              {o.nombre} <span className="text-sm font-normal opacity-80">({o.max})</span>
             </button>
           ))}
         </div>
         {ocupadas.length > 0 && (
           <details className="mt-3">
-            <summary className="cursor-pointer text-sm text-gray-600">Ocupadas a esa hora ({ocupadas.length})</summary>
+            <summary className="min-h-11 cursor-pointer py-2 text-base font-bold text-cdm-gris">Ocupadas a esa hora ({ocupadas.length})</summary>
             <div className="mt-2 flex flex-wrap gap-2">
               {ocupadas.map((o) => (
                 <button
                   key={o.id}
                   disabled={pending}
                   onClick={() => onFijar(o.mesas)}
-                  className={`min-h-[40px] rounded-lg border px-3 py-1.5 text-sm ${r.opcion?.id === o.id ? "border-gray-900 bg-gray-900 text-white" : "border-gray-200 bg-white text-gray-500"}`}
+                  className={`min-h-11 rounded-xl border-2 px-3 py-1.5 text-base ${r.opcion?.id === o.id ? "border-cdm-verde bg-cdm-verde text-cdm-crema" : "border-cdm-linea bg-white text-cdm-gris"}`}
                 >
-                  {o.nombre} <span className="text-xs opacity-70">· {o.ocupa!.nombre}</span>
+                  {o.nombre} <span className="text-sm opacity-80">· {o.ocupa!.nombre}</span>
                 </button>
               ))}
             </div>
-            <p className="mt-2 text-xs text-gray-500">
+            <p className="mt-2 text-sm text-cdm-gris">
               Si la pones en una ocupada, el motor recoloca a los demás; si no hay forma, salen arriba en «Sin mesa».
             </p>
           </details>
         )}
 
         <details className="mt-3" open={ninguna || r.grande}>
-          <summary className="cursor-pointer text-sm text-gray-600">
+          <summary className="min-h-11 cursor-pointer py-2 text-base font-bold text-cdm-gris">
             {ninguna ? `Juntar mesas a mano (${r.personas} personas no caben en ninguna mesa sola)` : "Juntar mesas a mano"}
           </summary>
           <div className="mt-2 flex flex-wrap gap-2">
@@ -1055,7 +1154,7 @@ function Detalle({
                   key={m}
                   type="button"
                   onClick={() => alternar(m)}
-                  className={`min-h-[40px] rounded-lg border px-3 py-1.5 text-sm ${on ? "border-gray-900 bg-gray-900 text-white" : ocupa ? "border-gray-200 bg-white text-gray-400" : "border-emerald-300 bg-emerald-50 text-emerald-900"}`}
+                  className={`min-h-11 rounded-xl border-2 px-3 py-1.5 text-base font-bold ${on ? "border-cdm-verde bg-cdm-verde text-cdm-crema" : ocupa ? "border-cdm-linea bg-white text-cdm-gris" : "border-libre-borde bg-libre-fondo text-libre-texto"}`}
                 >
                   {etiquetaMesa(m)}{ocupa && !on ? " · ocupada" : ""}
                 </button>
@@ -1079,6 +1178,7 @@ function Detalle({
             </button>
           </div>
         )}
+        </div>
       </div>
     </div>
   );

@@ -38,17 +38,19 @@ export function ChipsAvisos({ r, grande = false, sinPago = false }: { r: Plannin
   const av = avisosReserva(r);
   const pais = paisDe(r.telefono, r.idioma);
   const descontar = senalADescontar(r.pago, r.senal);
-  const base = `rounded-md px-1.5 py-0.5 font-medium ${grande ? "text-sm" : "text-xs"}`;
+  const base = `rounded-lg px-2 py-0.5 font-bold ${grande ? "text-base" : "text-sm"}`;
+  const hayAlgo = av.alergia || av.vegetariano || av.celebracion || pais || (!sinPago && (r.pago === "pendiente" || descontar));
+  if (!hayAlgo) return null;
   return (
     <span className="inline-flex flex-wrap items-center gap-1">
-      {av.alergia && <span className={`${base} bg-red-600 text-white`}>⚠️ Alergia</span>}
-      {av.vegetariano && <span className={`${base} bg-green-100 text-green-800`}>🌱 Vegetariano</span>}
-      {av.celebracion && <span className={`${base} bg-pink-100 text-pink-800`}>🎂 Celebración</span>}
-      {pais && <span className={`${base} bg-gray-100 text-gray-700`}>{pais}</span>}
+      {av.alergia && <span className={`${base} bg-tarde-fuerte text-white`}>⚠️ Alergia</span>}
+      {av.vegetariano && <span className={`${base} bg-libre-fondo text-libre-texto ring-1 ring-libre-borde`}>🌱 Vegetariano</span>}
+      {av.celebracion && <span className={`${base} bg-pink-100 text-pink-900 ring-1 ring-pink-300`}>🎂 Celebración</span>}
+      {pais && <span className={`${base} bg-cdm-crema text-cdm-tinta ring-1 ring-cdm-linea`}>{pais}</span>}
       {!sinPago && r.pago === "pendiente" && (
-        <span className={`${base} bg-red-100 text-red-700`}>💶 {r.senal != null ? `${eur(r.senal)} € ` : ""}sin pagar</span>
+        <span className={`${base} bg-tarde-fondo text-tarde-texto ring-1 ring-tarde-borde`}>💶 {r.senal != null ? `${eur(r.senal)} € ` : ""}sin pagar</span>
       )}
-      {!sinPago && descontar && <span className={`${base} bg-emerald-100 text-emerald-800`}>✓ Descontar {eur(descontar)} €</span>}
+      {!sinPago && descontar && <span className={`${base} bg-libre-fondo text-libre-texto ring-1 ring-libre-borde`}>✓ Descontar {eur(descontar)} €</span>}
     </span>
   );
 }
@@ -84,7 +86,7 @@ export function BotonConfirmar({
           onConfirm();
         } else setArmado(true);
       }}
-      className={`${className} ${armado ? "!border-red-500 !bg-red-600 !text-white" : ""}`}
+      className={`${className} ${armado ? "!border-tarde-fuerte !bg-tarde-fuerte !text-white" : ""}`}
     >
       {armado ? confirmar : children}
     </button>

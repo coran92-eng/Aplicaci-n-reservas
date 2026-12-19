@@ -51,7 +51,7 @@ export function BottomNav() {
   }
 
   return (
-    <nav className="fixed bottom-0 left-0 right-0 z-50 bg-white border-t border-gray-100 flex shadow-[0_-1px_0_0_#f3f4f6] print:hidden">
+    <nav className="fixed bottom-0 left-0 right-0 z-50 bg-white border-t border-cdm-linea flex shadow-[0_-2px_8px_rgba(23,35,28,0.06)] print:hidden">
       {tabs.map((tab) => {
         const active = isActive(tab.href);
         const Icon = tab.icon;
@@ -61,13 +61,13 @@ export function BottomNav() {
             key={tab.href}
             href={tab.href}
             className={cn(
-              "flex-1 flex flex-col items-center py-3.5 relative transition-colors",
-              active ? "text-gray-900" : "text-gray-400"
+              "flex-1 flex flex-col items-center py-3 relative transition-colors",
+              active ? "text-cdm-verde" : "text-cdm-gris hover:text-cdm-tinta"
             )}
           >
             {/* Active indicator bar at bottom */}
             {active && (
-              <span className="absolute bottom-0 left-1/4 right-1/4 h-0.5 bg-gray-900 rounded-full" />
+              <span className="absolute top-0 left-1/4 right-1/4 h-1 bg-cdm-verde rounded-b-full" />
             )}
 
             {/* Icon wrapper — relative so badge can be absolutely positioned */}
@@ -85,7 +85,7 @@ export function BottomNav() {
               )}
             </span>
 
-            <span className="text-[11px] mt-0.5 leading-none">{tab.label}</span>
+            <span className={cn("text-xs mt-1 leading-none", active ? "font-bold" : "")}>{tab.label}</span>
           </Link>
         );
       })}
