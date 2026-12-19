@@ -41,6 +41,9 @@
     "franja_almuerzo": "Almuerzo",
     "franja_cena": "Cena",
     "hora_seccion": "Hora disponible",
+    "a_las": "a las {hora}",
+    "elige_hora": "Elige la hora y después los minutos.",
+    "cuartos": "Minutos",
     "errors": {
       "nombre_min": "El nombre debe tener al menos 2 caracteres",
       "nombre_max": "El nombre no puede superar 50 caracteres",

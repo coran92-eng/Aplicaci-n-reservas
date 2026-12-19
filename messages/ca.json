@@ -41,6 +41,9 @@
     "franja_almuerzo": "Dinar",
     "franja_cena": "Sopar",
     "hora_seccion": "Hora disponible",
+    "a_las": "a les {hora}",
+    "elige_hora": "Tria l’hora i després els minuts.",
+    "cuartos": "Minuts",
     "errors": {
       "nombre_min": "El nom ha de tenir almenys 2 caràcters",
       "nombre_max": "El nom no pot superar 50 caràcters",

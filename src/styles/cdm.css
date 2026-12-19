@@ -80,9 +80,20 @@
 .cdm-pick:not(.is-on):hover{background:none}
 .cdm-pick.is-on{border-image:var(--cdm-oc-fill) 8 fill / 8px stretch;color:hsl(var(--primary-foreground));background:hsl(var(--primary)) padding-box}
 .cdm-picks{display:flex;flex-wrap:wrap;gap:6px}
-.cdm-slots{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
-.cdm-slots .cdm-pick{width:100%;border-width:6px;border-image-width:6px}
-@media (max-width:339px){.cdm-slots{grid-template-columns:repeat(3,minmax(0,1fr))}}
+/* hores: primer les hores del dia d'un cop d'ull (6 per fila) i, en tocar-ne una, els seus quarts (4 per fila) */
+.cdm-hours{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px}
+.cdm-slots{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.cdm-hours .cdm-pick,.cdm-slots .cdm-pick{width:100%;min-width:0;height:36px;padding:0 2px;border-width:5px;border-image-width:5px;font-size:.875rem}
+/* l'hora que s'està mirant: octògon suau (la tria de debò, el quart, és la verda) */
+.cdm-hours .cdm-pick.is-open{border-image:var(--cdm-oc-soft) 8 fill / 5px stretch;font-weight:800}
+/* sense cap taula lliure: ratllades (es veu que és ple, no que falla); buits: abans d'obrir o ja passats */
+.cdm-hours .cdm-pick.is-off,.cdm-slots .cdm-pick.is-off{border-image:none;font-weight:400;color:var(--cdm-soft);opacity:.62;cursor:default;
+  text-decoration:line-through;text-decoration-color:var(--cdm-line)}
+.cdm-gap{display:block}
+.cdm-quarters{margin-top:10px;padding-top:10px;border-top:1px dashed var(--cdm-row)}
+.cdm-quarters-hint{min-height:36px;display:flex;align-items:center}
+@media (max-width:339px){.cdm-hours{grid-template-columns:repeat(5,minmax(0,1fr))}.cdm-hours,.cdm-slots{gap:5px}
+  .cdm-hours .cdm-pick,.cdm-slots .cdm-pick{font-size:.8125rem}}
 .cdm-cal{border-top:1px solid var(--cdm-row);border-bottom:1px solid var(--cdm-row);padding:10px 0 12px}
 .cdm-calnav{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px}
 .cdm-calnav span{font-weight:800;font-size:.9375rem;letter-spacing:.12em;text-transform:uppercase}

@@ -6,6 +6,9 @@ import { Button } from "@/components/ui/button";
 import { useTranslations, useLocale } from "next-intl";
 import { useRouter } from "next/navigation";
 import { modificarReserva } from "@/actions/reservas";
+import { nowBarcelona } from "@/lib/utils";
+import { HoraPicker, type EstadoHora } from "@/components/forms/HoraPicker";
+
 function getMonthLabel(year: number, month: number, locale: string) {
   const code = locale === "ca" ? "ca-ES" : locale === "en" ? "en-GB" : "es-ES";
   const s = new Date(year, month - 1, 1).toLocaleDateString(code, { month: "long", year: "numeric" });
@@ -45,6 +48,7 @@ export function ModificarForm({ token, locale, today, maxDate, closedDates, fran
   const router = useRouter();
   const [selectedDate, setSelectedDate] = useState<string | null>(null);
   const [selectedTime, setSelectedTime] = useState<string | null>(null);
+  const [horaVista, setHoraVista] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -76,7 +80,16 @@ export function ModificarForm({ token, locale, today, maxDate, closedDates, fran
     ? new Set(franjasBloqueadas.filter((f) => f.fecha === selectedDate).map((f) => f.hora.slice(0, 5)))
     : new Set<string>();
 
-  const availableSlots = allSlots.filter((s) => !blockedOnDate.has(s));
+  // Hoy no se ofrecen las horas que ya no llegan (el servidor pide 15 min de margen; las 00:xx, siempre)
+  const nowMins = selectedDate === today
+    ? (() => { const n = nowBarcelona(); return n.getHours() * 60 + n.getMinutes(); })()
+    : -1;
+  function estadoHora(slot: string): EstadoHora {
+    const [hh, mm] = slot.split(":").map(Number);
+    if (nowMins >= 0 && hh !== 0 && hh * 60 + mm - nowMins < 15) return "pasada";
+    return blockedOnDate.has(slot) ? "bloqueada" : "libre";
+  }
+  const hayHoras = allSlots.some((s) => estadoHora(s) === "libre");
 
   async function handleSubmit() {
     if (!selectedDate || !selectedTime) return;
@@ -146,13 +159,27 @@ export function ModificarForm({ token, locale, today, maxDate, closedDates, fran
 
       {/* Horas */}
       {selectedDate && (
-        <div className="cdm-slots" role="group" aria-label={tf("hora_seccion")}>
-          {availableSlots.map((slot) => (
-            <button key={slot} type="button" onClick={() => setSelectedTime(slot)} aria-pressed={selectedTime === slot}
-              className={`cdm-pick ${selectedTime === slot ? "is-on" : ""}`}>
-              {slot}
-            </button>
-          ))}
+        <div>
+          <p className="cdm-lab" id="horas-mod-lab" style={{ marginBottom: 10 }}>
+            {tf("hora_seccion")}
+            <span style={{ fontWeight: 400, letterSpacing: "normal", textTransform: "none", marginLeft: 8, fontSize: "0.9375rem", color: "var(--cdm-fg)" }}>
+              {dayLabel(selectedDate, locale)}
+              {selectedTime && `, ${tf("a_las", { hora: selectedTime })}`}
+            </span>
+          </p>
+          {hayHoras ? (
+            <HoraPicker
+              horas={allSlots}
+              estado={estadoHora}
+              seleccion={selectedTime}
+              onSelect={setSelectedTime}
+              horaVista={horaVista}
+              onHoraVista={setHoraVista}
+              labelledBy="horas-mod-lab"
+            />
+          ) : (
+            <p className="cdm-note">{tf("no_slots")}</p>
+          )}
         </div>
       )}
 

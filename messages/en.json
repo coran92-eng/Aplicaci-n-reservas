@@ -41,6 +41,9 @@
     "franja_almuerzo": "Lunch",
     "franja_cena": "Dinner",
     "hora_seccion": "Available times",
+    "a_las": "at {hora}",
+    "elige_hora": "Choose the hour, then the minutes.",
+    "cuartos": "Minutes",
     "errors": {
       "nombre_min": "First name must be at least 2 characters",
       "nombre_max": "First name cannot exceed 50 characters",
