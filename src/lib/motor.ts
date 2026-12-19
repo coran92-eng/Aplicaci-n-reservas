@@ -127,7 +127,7 @@ function coste(o: Opcion, personas: number): number {
   let c = (o.max - personas) * 2; // sillas vacías
   c += (o.mesas.length - 1) * 3; // juntar mesas cuesta montarlo
   if (o.tipo === "entera") c += 12; // la 7 entera solo si hace falta
-  if (o.zona === "arriba") c += 4; // primero la planta baja
+  if (o.zona === "arriba") c += 40; // arriba solo si abajo no hay sitio (mejor las dos mesas abajo)
   return c;
 }
 

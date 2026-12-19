@@ -11,7 +11,6 @@ import {
   crearReservaExterna,
   fijarMesas,
   sentarSinReserva,
-  setPlantaArriba,
   type SitioLibre,
 } from "@/actions/motor";
 
@@ -30,6 +29,8 @@ export interface PlanningReserva {
   notas: string | null;
   telefono: string | null;
   fijada: boolean;
+  /** Grupo grande: va aparte, se valida y las mesas se ponen a mano */
+  grande: boolean;
   opcion: { id: string; nombre: string; mesas: string[] } | null;
 }
 
@@ -42,6 +43,10 @@ export interface PlanningData {
   mesas: string[];
   opciones: { id: string; nombre: string; mesas: string[]; max: number; zona: "baja" | "arriba" }[];
   reservas: PlanningReserva[];
+  /** Grupos grandes sin mesas puestas todavía */
+  grandes: PlanningReserva[];
+  /** Más de estas personas es grupo grande (Ajustes) */
+  limiteGrupo: number;
   sinMesa: { personas: number; tramos: string[] }[];
   slots: string[];
 }
@@ -67,6 +72,11 @@ function hhmm(min: number) {
   const h = Math.floor(min / 60) % 24;
   return `${String(h).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
 }
+
+const MESAS_ARRIBA_UI = ["8", "9", "10", "11", "12", "13"];
+const esArriba = (m: string) => MESAS_ARRIBA_UI.includes(m);
+
+// Fondo de cada planta: blanco abajo, azul claro arriba
 
 function etiquetaMesa(m: string) {
   if (m === "7A") return "7 · A";
@@ -132,7 +142,8 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
     return out;
   }, [ini, fin]);
 
-  const totalPersonas = data.reservas.reduce((s, r) => s + r.personas, 0);
+  const todas = [...data.reservas, ...data.grandes];
+  const totalPersonas = todas.reduce((s, r) => s + r.personas, 0);
 
   function hacer(fn: () => Promise<{ ok: boolean; error?: string }>, despues?: () => void) {
     setError(null);
@@ -158,7 +169,7 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
           <p className="text-xs uppercase tracking-wide text-gray-400">{esHoy ? "Hoy" : "Planning"}</p>
           <h1 className="text-lg font-semibold">{fechaLarga(data.fecha)}</h1>
           <p className="text-sm text-gray-500">
-            {data.reservas.length} reservas · {totalPersonas} personas
+            {todas.length} reservas · {totalPersonas} personas
             {!esHoy && (
               <>
                 {" · "}
@@ -176,6 +187,23 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
         <p className="mb-3 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900">
           El bloqueo de la reserva online está apagado (Ajustes): la web acepta reservas aunque no haya mesa.
         </p>
+      )}
+
+      {data.grandes.length > 0 && (
+        <div className="mb-4 rounded-xl border border-indigo-300 bg-indigo-50 p-3">
+          <p className="font-semibold text-indigo-900">Grupos grandes · mesas a mano ({data.grandes.length})</p>
+          <p className="text-sm text-indigo-900 mb-2">
+            Más de {data.limiteGrupo} personas: no los coloca el sistema. Valídalos y ponles las mesas tocándolos; hasta entonces no ocupan sitio.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            {data.grandes.map((r) => (
+              <button key={r.id} onClick={() => setSel(r)} className="rounded-lg border border-indigo-300 bg-white px-3 py-1.5 text-sm text-indigo-900">
+                {r.hora} · {r.nombre} · {r.personas}p · {FUENTE[r.fuente]}
+                {r.estado === "pendiente_aprobacion" ? " · por validar" : ""}
+              </button>
+            ))}
+          </div>
+        </div>
       )}
 
       {sinSitio.length > 0 && (
@@ -210,13 +238,6 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
           </button>
         ))}
         <span className="flex-1" />
-        <button
-          onClick={() => hacer(() => setPlantaArriba(data.fecha, !data.arriba))}
-          disabled={pending}
-          className={`rounded-full border px-3 py-1.5 text-sm ${data.arriba ? "border-emerald-600 bg-emerald-50 text-emerald-800" : "border-gray-200 bg-white"}`}
-        >
-          Planta de arriba: {data.arriba ? "abierta" : "cerrada"}
-        </button>
         <button type="button" className={BTN} onClick={() => setVerAlta((v) => !v)}>
           <Plus className="h-4 w-4 mr-1" /> Reserva de TheFork
         </button>
@@ -242,13 +263,29 @@ export function PlanningBoard({ data }: { data: PlanningData }) {
           </div>
 
           {data.mesas.map((mesa, i) => {
-            const zonaNueva = i > 0 && ["8"].includes(mesa);
+            const arriba = esArriba(mesa);
+            const primeraDeZona = i === 0 || esArriba(data.mesas[i - 1]) !== arriba;
             const barras = data.reservas.filter((r) => r.opcion?.mesas.includes(mesa) && r.inicio + r.duracion > ini && r.inicio < fin);
             return (
               <div key={mesa}>
-                {zonaNueva && <div className="px-3 py-1 text-[11px] uppercase tracking-wide text-gray-400 bg-gray-50 border-y border-gray-100">Planta de arriba</div>}
-                <div className="flex border-b border-gray-50">
-                  <div className="w-[88px] shrink-0 px-3 py-2 text-sm font-medium text-gray-700 sticky left-0 bg-white z-[5] border-r border-gray-100">
+                {primeraDeZona && (
+                  arriba ? (
+                    <div className="border-y border-indigo-200 bg-indigo-100 px-3 py-1.5 text-sm" style={{ width: 88 + ancho }}>
+                      <span className="sticky left-3">
+                        <span className="font-semibold text-indigo-900">Planta de arriba</span>
+                        <span className="ml-2 text-xs text-indigo-700">se usa cuando abajo no hay sitio</span>
+                      </span>
+                    </div>
+                  ) : (
+                    <div className="border-b border-stone-200 bg-stone-100 px-3 py-1.5 text-sm" style={{ width: 88 + ancho }}>
+                      <span className="sticky left-3 font-semibold text-stone-800">Planta baja</span>
+                    </div>
+                  )
+                )}
+                <div className={`flex border-b ${arriba ? "border-indigo-100 bg-indigo-50" : "border-gray-50 bg-white"}`}>
+                  <div
+                    className={`w-[88px] shrink-0 px-3 py-2 text-sm font-medium sticky left-0 z-[5] border-r ${arriba ? "bg-indigo-50 border-indigo-100 text-indigo-900" : "bg-white border-gray-100 text-gray-700"}`}
+                  >
                     {etiquetaMesa(mesa)}
                   </div>
                   <div className="relative h-12" style={{ width: ancho }}>
@@ -511,7 +548,19 @@ function Detalle({
           {r.fijada ? " (puesta a mano)" : r.opcion ? " (la ha elegido el motor)" : ""}
         </p>
 
-        {!ninguna && (
+        {r.grande && (
+          <p className="mt-3 rounded-lg bg-indigo-50 px-3 py-2 text-sm text-indigo-900">
+            Grupo grande: las mesas se ponen a mano.
+            {r.tipo === "app" && r.estado === "pendiente_aprobacion" && (
+              <>
+                {" "}Está por validar:{" "}
+                <Link href="/admin/pendientes" className="font-medium underline">acéptalo o recházalo en Pendientes</Link>.
+              </>
+            )}
+          </p>
+        )}
+
+        {!ninguna && !(r.grande && libres.length === 0) && (
           <p className="mt-3 mb-1 text-sm font-medium">
             {libres.length ? `Libres de ${r.hora} a ${hhmm(fin)}:` : `No queda ninguna mesa libre de ${r.hora} a ${hhmm(fin)}.`}
           </p>
@@ -549,7 +598,7 @@ function Detalle({
           </details>
         )}
 
-        <details className="mt-3" open={ninguna}>
+        <details className="mt-3" open={ninguna || r.grande}>
           <summary className="cursor-pointer text-sm text-gray-600">
             {ninguna ? `Juntar mesas a mano (${r.personas} personas no caben en ninguna mesa sola)` : "Juntar mesas a mano"}
           </summary>
@@ -581,7 +630,9 @@ function Detalle({
 
         <div className="mt-4 flex flex-wrap gap-2">
           {r.fijada && (
-            <button type="button" className={BTN} disabled={pending} onClick={() => onFijar(null)}>Que la coloque el motor</button>
+            <button type="button" className={BTN} disabled={pending} onClick={() => onFijar(null)}>
+              {r.grande ? "Quitar las mesas" : "Que la coloque el motor"}
+            </button>
           )}
           {r.tipo === "externa" && (
             <>
