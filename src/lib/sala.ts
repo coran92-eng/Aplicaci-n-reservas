@@ -118,20 +118,46 @@ export function duracionTexto(min: number): string {
 export const MARGEN_SIGUEN_MIN = 15;
 /** Pasado este tiempo de su hora de salida, se da por hecho que se fueron y nadie lo apuntó: la mesa se libera sola. */
 export const MAX_PASADO_MIN = 180;
+/** Hasta cuánto antes de su hora puede sentarse un grupo. Más que eso es un «Ha llegado» tocado por error. */
+export const MAX_ANTES_MIN = 120;
 
 /**
- * Cuánto ocupa de verdad una reserva ahora mismo. Quien está sentado ocupa su mesa hasta que
- * alguien toque «Se han ido»: si se pasa de su tiempo, la mesa no sale libre ni se vende en la web.
+ * Cuánto ocupa de verdad una reserva ahora mismo. Quien está sentado ocupa su mesa desde que
+ * llega (aunque sea antes de su hora) hasta que alguien toque «Se han ido»: si se pasa de su
+ * tiempo, la mesa no sale libre ni se vende en la web.
  * `terminada` = ya se tocó «Se han ido». `ahoraMin` = minuto del servicio (null si el día no es hoy).
- * Devuelve la duración que cuenta para el planning y cuántos minutos se pasa de su hora (`sobre`).
+ * Devuelve el tramo que cuenta para el planning y cuántos minutos se pasa de su hora (`sobre`).
  */
 export function ocupacionReal(
   r: { estado: string; inicio: number; duracion: number; terminada: boolean },
   ahoraMin: number | null,
-): { duracion: number; sobre: number } {
-  const previsto = { duracion: r.duracion, sobre: 0 };
+): { inicio: number; duracion: number; sobre: number } {
+  const previsto = { inicio: r.inicio, duracion: r.duracion, sobre: 0 };
   if (ahoraMin === null || r.estado !== "llegado" || r.terminada) return previsto;
+  const antes = r.inicio - ahoraMin;
+  if (antes > 0) return antes > MAX_ANTES_MIN ? previsto : { inicio: ahoraMin, duracion: r.duracion + antes, sobre: 0 };
   const sobre = ahoraMin - (r.inicio + r.duracion);
   if (sobre < 0 || sobre > MAX_PASADO_MIN) return previsto;
-  return { duracion: ahoraMin + MARGEN_SIGUEN_MIN - r.inicio, sobre };
+  return { inicio: r.inicio, duracion: ahoraMin + MARGEN_SIGUEN_MIN - r.inicio, sobre };
+}
+
+/** ¿Casa la búsqueda con el nombre o el teléfono? Sin acentos, en cualquier orden y con al menos dos letras. */
+export function coincideBusqueda(q: string, nombre: string, telefono: string | null | undefined): boolean {
+  const texto = sinAcentos(q).trim();
+  if (texto.length < 2) return false;
+  const cifras = texto.replace(/[\s().+-]/g, "");
+  if (/^\d{3,}$/.test(cifras)) return (telefono ?? "").replace(/\D/g, "").includes(cifras);
+  const n = sinAcentos(nombre);
+  return texto.split(/\s+/).every((trozo) => n.includes(trozo));
+}
+
+/** «Núria Puig Mas» → nombre «Núria», apellido «Puig Mas» (las reservas de la web los guardan aparte). */
+export function partirNombre(completo: string): { nombre: string; apellido: string } {
+  const [nombre = "", ...resto] = completo.trim().split(/\s+/);
+  return { nombre, apellido: resto.join(" ") };
+}
+
+/** Si al cliente no le ha llegado el email de confirmación (falló el envío o rebotó). */
+export function emailPendiente(notasInternas: string | null | undefined): boolean {
+  return /^\[EMAIL_(PENDIENTE|BOUNCE)\]/m.test(notasInternas ?? "");
 }

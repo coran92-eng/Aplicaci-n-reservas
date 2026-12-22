@@ -572,3 +572,31 @@ export function dondeSentar(
     })
     .slice(0, 3);
 }
+
+/** Mesas previstas que hay que guardar: las que coloca el motor (no las puestas a mano) y han cambiado. */
+export function previstasQueCambian(
+  reservas: ReservaMotor[],
+  asignacion: Map<string, Opcion | null>,
+): { id: string; mesas: string[] | null }[] {
+  const out: { id: string; mesas: string[] | null }[] = [];
+  for (const r of reservas) {
+    if (r.fijada && r.fijada.length) continue;
+    const mesas = asignacion.get(r.id)?.mesas ?? null;
+    if (claveMesas(mesas ?? []) !== claveMesas(r.prevista ?? [])) out.push({ id: r.id, mesas });
+  }
+  return out;
+}
+
+/**
+ * Mesas que se pueden proponer para un grupo grande (las pone el bar, esto solo sugiere): primero
+ * la 7 entera y después la fila junta, siempre que nadie más se quede sin mesa. null = a mano.
+ */
+export function sugerenciaGrande(existentes: ReservaMotor[], grupo: ReservaMotor, opciones: Opcion[]): Opcion | null {
+  const sinAntes = asignar(existentes, opciones).sinSitio.length;
+  for (const o of candidatas(grupo, opciones, coste)) {
+    const res = asignar([...existentes, { ...grupo, fijada: o.mesas }], opciones, 4000);
+    const suya = res.asignacion.get(grupo.id);
+    if (res.sinSitio.length <= sinAntes && suya && claveMesas(suya.mesas) === claveMesas(o.mesas)) return o;
+  }
+  return null;
+}

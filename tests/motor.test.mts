@@ -4,6 +4,8 @@ import assert from "node:assert/strict";
 import {
   asignar,
   cabe,
+  previstasQueCambian,
+  sugerenciaGrande,
   duracionPorHora,
   minutos,
   opcionesSala,
@@ -197,4 +199,29 @@ test("sin mesas previstas guardadas, cabe() y el planning siguen de acuerdo", ()
       assert.deepEqual(res.sinSitio, [], `noche ${noche}: tras aceptar la reserva ${i}, el planning deja a alguien sin mesa`);
     }
   }
+});
+
+// ── Guardar la mesa prevista ─────────────────────────────────────────────────
+
+test("solo se guardan las mesas previstas que han cambiado", () => {
+  const rs = [R("igual", "21:00", 2, { prevista: ["1"] }), R("nueva", "21:00", 2), R("mano", "21:00", 2, { fijada: ["5"] })];
+  const cambios = previstasQueCambian(rs, asignar(rs, ops).asignacion);
+  assert.deepEqual(cambios, [{ id: "nueva", mesas: ["2"] }]);
+});
+
+// ── Grupos grandes ───────────────────────────────────────────────────────────
+
+test("para un grupo de 16 propone la 7 entera si está libre", () => {
+  assert.deepEqual(sugerenciaGrande([], R("g", "21:00", 16), ops)?.mesas, ["7A", "7B"]);
+});
+
+test("si la 7 está puesta a mano a otro grupo, para 14 propone la fila entera", () => {
+  const rs = [R("otro", "21:00", 10, { fijada: ["7A", "7B"] })];
+  assert.equal(sugerenciaGrande(rs, R("g", "21:00", 14), ops)?.id, "1+2+3+4+5+6");
+});
+
+test("no propone nada si ponerlo ahí deja a otra reserva sin mesa, o si no cabe en ninguna", () => {
+  const rs = [R("otro", "21:00", 10, { fijada: ["7A", "7B"] }), ...["1", "2"].map((m) => R(`p${m}`, "21:00", 2, { fijada: [m] }))];
+  assert.equal(sugerenciaGrande(rs, R("g", "21:00", 14), ops), null);
+  assert.equal(sugerenciaGrande([], R("g", "21:00", 25), ops), null);
 });

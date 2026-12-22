@@ -1,0 +1,34 @@
+-- Sala fiable (dic 2026): cuándo se fue cada grupo, la mesa prevista de cada reserva, y el horario
+-- de cierre por día. Se puede aplicar con la app en marcha: el código funciona antes y después.
+
+-- «Se han ido»: hasta que se toca, la mesa sigue ocupada aunque el grupo se pase de su tiempo.
+ALTER TABLE reservas          ADD COLUMN IF NOT EXISTS salida_at TIMESTAMPTZ;
+ALTER TABLE reservas_externas ADD COLUMN IF NOT EXISTS salida_at TIMESTAMPTZ;
+
+-- Hasta ahora «Se han ido» solo acortaba la duración: esas reservas ya están terminadas.
+UPDATE reservas          SET salida_at = now() WHERE estado = 'llegado' AND duracion_min IS NOT NULL AND salida_at IS NULL;
+UPDATE reservas_externas SET salida_at = now() WHERE estado = 'llegado' AND duracion_min IS NOT NULL AND salida_at IS NULL;
+
+-- Mesa que el motor le da a cada reserva: la conserva para que la distribución no se baraje.
+ALTER TABLE reservas          ADD COLUMN IF NOT EXISTS mesas_previstas TEXT[];
+ALTER TABLE reservas_externas ADD COLUMN IF NOT EXISTS mesas_previstas TEXT[];
+
+-- El historial de cambios no guarda una copia cada vez que el motor recoloca una mesa.
+CREATE OR REPLACE FUNCTION _log_reserva_update()
+RETURNS TRIGGER LANGUAGE plpgsql AS $$
+BEGIN
+  IF (to_jsonb(OLD) - 'mesas_previstas' - 'updated_at') = (to_jsonb(NEW) - 'mesas_previstas' - 'updated_at') THEN
+    RETURN NEW;
+  END IF;
+  INSERT INTO audit_log(tabla, registro_id, accion, antes, despues)
+  VALUES ('reservas', NEW.id, 'UPDATE', to_jsonb(OLD), to_jsonb(NEW));
+  RETURN NEW;
+END;
+$$;
+
+-- Hora de cierre por día de la semana (0 = domingo … 6 = sábado); la última reserva online es una
+-- hora antes. Y desde cuántas personas un grupo va primero a la mesa 7 entera.
+INSERT INTO configuracion (clave, valor) VALUES
+  ('cierres_semana', '{"0":"00:00","1":"23:00","2":"23:00","3":"23:00","4":"00:00","5":"01:30","6":"01:30"}'::jsonb),
+  ('mesa7_desde',    '7'::jsonb)
+ON CONFLICT (clave) DO NOTHING;

@@ -57,6 +57,32 @@ export interface PlanningReserva {
   /** Idioma en que reservó en la web (es, ca, en) */
   idioma: string | null;
   opcion: { id: string; nombre: string; mesas: string[] } | null;
+  /** Hora prevista de salida (minutos del servicio). `inicio + duracion` es lo que ocupa de verdad */
+  finPrevisto: number;
+  /** Minutos que se pasan de su hora los que siguen sentados (0 si no) */
+  sobre: number;
+  /** Ya se ha tocado «Se han ido» */
+  terminada: boolean;
+  /** El email de confirmación no le llegó al cliente */
+  sinEmail: boolean;
+  /** Cuándo se apuntó (ISO), para avisar de las nuevas */
+  creada: string | null;
+  /** Lo que sabemos de un cliente de la web que ya ha venido (null si es nuevo o no se sabe) */
+  ficha: { visitas: number; noShows: number; notas: string | null; ultimaNota: string | null } | null;
+  /** Grupo grande sin mesas: las que se proponen (la 7 entera si está libre) */
+  sugerencia: { id: string; nombre: string; mesas: string[] } | null;
+}
+
+/** Reserva que ya no está en pie ese día (no vino o cancelada): se puede recuperar */
+export interface PlanningCerrada {
+  id: string;
+  tipo: "app" | "externa";
+  fuente: PlanningReserva["fuente"];
+  nombre: string;
+  hora: string;
+  personas: number;
+  estado: "cancelada" | "no_show";
+  telefono: string | null;
 }
 
 export interface PlanningData {
@@ -77,6 +103,12 @@ export interface PlanningData {
   limiteGrupo: number;
   sinMesa: { personas: number; tramos: string[] }[];
   slots: string[];
+  /** No vinieron y canceladas de ese día */
+  cerradas: PlanningCerrada[];
+  /** Nota del día para todo el turno («» si no hay) */
+  nota: string;
+  /** Hora de cierre de ese día, «HH:MM» */
+  cierre: string;
 }
 
 // ── Utilidades ───────────────────────────────────────────────────────────────

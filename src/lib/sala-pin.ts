@@ -18,7 +18,8 @@ export function pinCoincide(pin: string, guardado: Pin): boolean {
   return ok.length === calc.length && timingSafeEqual(calc, ok);
 }
 
-async function leer(clave: string): Promise<unknown | undefined> {
+/** Lee un ajuste privado. Lanza error si falta la migración 017. */
+export async function leerPrivado(clave: string): Promise<unknown | undefined> {
   const { data, error } = await createServiceClient()
     .from("ajustes_privados")
     .select("valor")
@@ -30,14 +31,14 @@ async function leer(clave: string): Promise<unknown | undefined> {
 
 /** El PIN guardado, o null si aún no hay. Lanza error si falta la migración 017. */
 export async function leerPinSala(): Promise<Pin | null> {
-  const v = (await leer("pin_sala")) as Partial<Pin> | undefined;
+  const v = (await leerPrivado("pin_sala")) as Partial<Pin> | undefined;
   return v && typeof v.salt === "string" && typeof v.hash === "string" ? { salt: v.salt, hash: v.hash } : null;
 }
 
 /** Sube cada vez que se cambia el PIN o se cierran las sesiones: las cookies con otra versión dejan de valer. */
 export async function versionSala(): Promise<number> {
   try {
-    const v = await leer("pin_sala_version");
+    const v = await leerPrivado("pin_sala_version");
     return typeof v === "number" ? v : 1;
   } catch {
     return -1; // sin la tabla, ninguna sesión de sala vale

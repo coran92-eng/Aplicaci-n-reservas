@@ -16,7 +16,7 @@ import { requireAdmin, isAdmin } from "@/lib/require-admin";
 import { sendPushToAll } from "@/lib/push";
 import { sendConfirmationWhatsApp, sendPendingWhatsApp } from "@/lib/whatsapp";
 import { todayBarcelona, nowBarcelona, generateTimeSlots } from "@/lib/utils";
-import { cabeReserva, fijarMesaAlLlegar, horasConMesaDia } from "@/lib/motor-db";
+import { cabeReserva, dentroDeHorario, fijarMesaAlLlegar, horasConMesaDia } from "@/lib/motor-db";
 import { headers } from "next/headers";
 import type {
   Reserva,
@@ -152,10 +152,16 @@ export async function createReserva(
     return { ok: false, error: "franja_bloqueada", field: "hora" };
   }
 
+  // Última reserva online, una hora antes del cierre de ese día
+  if (!dentroDeHorario(data.fecha, data.hora, config)) {
+    return { ok: false, error: "franja_bloqueada", field: "hora" };
+  }
+
   const esPendiente = data.personas > limiteGrupo;
 
   if (!esPendiente && topeActivo) {
-    const { data: ocupadas } = (await supabase
+    // Con la clave pública no se pueden leer reservas (saldrían 0): lo cuenta el servidor
+    const { data: ocupadas } = (await createServiceClient()
       .from("reservas")
       .select("personas")
       .eq("fecha", data.fecha)
@@ -200,13 +206,16 @@ export async function createReserva(
   };
   const origen = normalizaOrigen(data.origen);
 
+  // Se guarda con la clave del servidor: con la pública, cualquiera podría insertar reservas
+  // directamente en la base de datos (migración 019).
+  const servidor = createServiceClient();
   const filaConOrigen: Record<string, unknown> = origen ? { ...fila, origen } : fila;
-  let { error } = await supabase.from("reservas").insert(filaConOrigen);
+  let { error } = await servidor.from("reservas").insert(filaConOrigen);
   // Si falla con el origen (p. ej. la columna aún no existe: 012_origen.sql sin aplicar), se reserva igual sin él.
   // El origen nunca puede impedir una reserva.
   if (error && origen) {
     console.warn("Reserva sin origen (¿falta 012_origen.sql?):", error.code, error.message);
-    ({ error } = await supabase.from("reservas").insert(fila));
+    ({ error } = await servidor.from("reservas").insert(fila));
   }
 
   if (error) {
@@ -765,6 +774,7 @@ export async function modificarReserva(
     .select("clave, valor")) as { data: Configuracion[] | null };
   const config: Record<string, unknown> = {};
   for (const row of configRows ?? []) config[row.clave] = row.valor;
+  if (!dentroDeHorario(updates.fecha, horaHHMM, config)) return { ok: false, error: "franja_bloqueada" };
   const antelacionMax = (config.antelacion_maxima_dias as number) ?? 90;
   const maxDate = new Date(today);
   maxDate.setDate(maxDate.getDate() + antelacionMax);
@@ -901,7 +911,7 @@ export async function getAvailableSlots(
   const nowMins = fecha === today ? now.getHours() * 60 + now.getMinutes() : -1;
 
   const libres = generateTimeSlots().filter((slot) => {
-    if (blocked.has(slot)) return false;
+    if (blocked.has(slot) || !dentroDeHorario(fecha, slot, config)) return false;
     const [hh, mm] = slot.split(":").map(Number);
     if (nowMins >= 0 && hh !== 0 && hh * 60 + mm - nowMins < 15) return false;
     if (topeActivo) {
