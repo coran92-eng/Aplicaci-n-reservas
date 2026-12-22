@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
 import { createServiceClient } from "@/lib/supabase/server";
+import { firmaValida } from "@/lib/firma-webhook";
 
-// Resend sends webhook events for email delivery status.
+// Resend envía los avisos de entrega (rebotes, quejas de spam) firmados con el formato Svix.
 // Docs: https://resend.com/docs/dashboard/webhooks/event-types
+// Con RESEND_WEBHOOK_SECRET puesto, se comprueba la firma (svix-id, svix-timestamp, svix-signature)
+// sobre el cuerpo tal cual llega; si no cuadra, 401. Sin el secreto se sigue aceptando todo,
+// como hasta ahora, y queda un aviso en el log. El secreto sale de Resend → Webhooks → Signing secret.
 interface ResendEvent {
   type: string;
   data: {
@@ -14,16 +18,27 @@ interface ResendEvent {
 }
 
 export async function POST(req: NextRequest) {
-  // Resend uses Svix for webhook delivery. For proper HMAC-SHA256 verification
-  // install the `svix` package and verify the svix-id, svix-timestamp, svix-signature headers.
-  // Without full Svix verification, we accept all requests from Resend's IPs.
-  // Since this endpoint only annotates internal notes (low-blast-radius), we accept the trade-off.
-  // To add strict verification: `npm install svix` and use Webhook.verify() from 'svix'.
-
+  // Se lee como texto: la firma se calcula sobre los bytes exactos que envía Resend.
+  const cuerpo = await req.text();
+  const secreto = process.env.RESEND_WEBHOOK_SECRET;
+  if (secreto) {
+    const valida = firmaValida({
+      secreto,
+      id: req.headers.get("svix-id"),
+      timestamp: req.headers.get("svix-timestamp"),
+      firmas: req.headers.get("svix-signature"),
+      cuerpo,
+    });
+    if (!valida) {
+      return NextResponse.json({ error: "Firma no válida" }, { status: 401 });
+    }
+  } else {
+    console.warn("[RESEND_WEBHOOK] RESEND_WEBHOOK_SECRET no está puesto: los avisos llegan sin comprobar la firma");
+  }
 
   let event: ResendEvent;
   try {
-    event = (await req.json()) as ResendEvent;
+    event = JSON.parse(cuerpo) as ResendEvent;
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
