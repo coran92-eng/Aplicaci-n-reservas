@@ -2,12 +2,21 @@
 -- de cierre por día. Se puede aplicar con la app en marcha: el código funciona antes y después.
 
 -- «Se han ido»: hasta que se toca, la mesa sigue ocupada aunque el grupo se pase de su tiempo.
-ALTER TABLE reservas          ADD COLUMN IF NOT EXISTS salida_at TIMESTAMPTZ;
-ALTER TABLE reservas_externas ADD COLUMN IF NOT EXISTS salida_at TIMESTAMPTZ;
-
--- Hasta ahora «Se han ido» solo acortaba la duración: esas reservas ya están terminadas.
-UPDATE reservas          SET salida_at = now() WHERE estado = 'llegado' AND duracion_min IS NOT NULL AND salida_at IS NULL;
-UPDATE reservas_externas SET salida_at = now() WHERE estado = 'llegado' AND duracion_min IS NOT NULL AND salida_at IS NULL;
+-- Hasta ahora ese botón solo acortaba la duración: las que ya la tienen puesta están terminadas.
+-- Eso se apunta una sola vez, al crear la columna (se puede ejecutar el archivo otra vez sin riesgo).
+DO $$
+DECLARE t TEXT;
+BEGIN
+  FOREACH t IN ARRAY ARRAY['reservas', 'reservas_externas'] LOOP
+    IF NOT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = t AND column_name = 'salida_at'
+    ) THEN
+      EXECUTE format('ALTER TABLE %I ADD COLUMN salida_at TIMESTAMPTZ', t);
+      EXECUTE format('UPDATE %I SET salida_at = now() WHERE estado = ''llegado'' AND duracion_min IS NOT NULL', t);
+    END IF;
+  END LOOP;
+END $$;
 
 -- Mesa que el motor le da a cada reserva: la conserva para que la distribución no se baraje.
 ALTER TABLE reservas          ADD COLUMN IF NOT EXISTS mesas_previstas TEXT[];
