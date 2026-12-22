@@ -56,7 +56,7 @@ export function WalkinModal({ defaultDate, onClose, onCreated }: Props) {
   }
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end lg:items-center justify-center lg:bg-black/40 bg-white text-gray-900">
+    <div className="fixed inset-0 z-[60] flex items-end lg:items-center justify-center lg:bg-black/40 bg-white text-gray-900">
       <div className="w-full lg:max-w-lg lg:rounded-2xl lg:shadow-2xl bg-white text-gray-900 flex flex-col overflow-hidden lg:max-h-[90vh]">
         {/* Header */}
         <div className="flex items-center gap-3 px-4 py-3 border-b border-gray-200">

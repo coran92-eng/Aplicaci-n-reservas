@@ -6,7 +6,6 @@ import { createServiceClient } from "@/lib/supabase/server";
 import { requireAdmin, requireSala } from "@/lib/require-admin";
 import { addDaysToDate, fechaServicioBarcelona, generateTimeSlots, minutosServicioAhora, nowBarcelona, todayBarcelona } from "@/lib/utils";
 import {
-  anotarEmail,
   cargarDia,
   esGrupoGrande,
   fijarMesaAlLlegar,
@@ -21,7 +20,7 @@ import {
 import { coincideBusqueda, partirNombre } from "@/lib/sala";
 import { franjasReservables, leerCierres } from "@/lib/horario";
 import { guardarPrivado, leerPrivado } from "@/lib/sala-pin";
-import { sendCancellationEmail, sendConfirmationEmail } from "@/lib/emails";
+import { avisarCambio, avisarCancelacion, emailReal, reiniciarAvisos } from "@/lib/avisos-cliente";
 import { sendPushToAll } from "@/lib/push";
 import {
   asignar,
@@ -59,7 +58,6 @@ function refrescar() {
 type TipoReserva = "app" | "externa";
 type Tabla = "reservas" | "reservas_externas";
 const tablaDe = (tipo: TipoReserva): Tabla => (tipo === "app" ? "reservas" : "reservas_externas");
-const emailReal = (email: string | null | undefined): email is string => !!email && !email.endsWith("@internal.local");
 
 const EN_PIE = ["confirmada", "llegado", "pendiente_aprobacion"];
 const CERRADA = ["cancelada", "no_show"];
@@ -429,13 +427,7 @@ export async function cambiarReserva(input: {
     !pendiente &&
     emailReal(fila.email);
   let token = fila.cancel_token ?? "";
-  if (input.tipo === "app" && cambiaCuando) {
-    const [y, m, d] = fecha.split("-").map(Number);
-    cambios.cancel_token_expires_at = new Date(Date.UTC(y, m - 1, d + 7)).toISOString();
-    // Día u hora nuevos: vuelve a tocar recordatorio y reconfirmación
-    cambios.recordatorio_enviado = false;
-    cambios.reconfirmado = false;
-  }
+  if (input.tipo === "app" && cambiaCuando) Object.assign(cambios, reiniciarAvisos(fecha));
   // El email de cambio dice que el enlace anterior ya no vale: se manda uno nuevo
   if (avisar) cambios.cancel_token = token = randomUUID();
 
@@ -444,32 +436,22 @@ export async function cambiarReserva(input: {
   if (r.error) return { ok: false, error: r.error };
   if (r.n === 0) return { ok: false, error: "estado_cambiado" };
 
-  let avisado = false;
-  if (avisar) {
-    try {
-      await sendConfirmationEmail(
-        {
-          id: fila.id,
-          nombre: (cambios.nombre as string) ?? fila.nombre,
-          apellido: (cambios.apellido as string) ?? fila.apellido ?? "",
-          email: fila.email!,
-          fecha,
-          hora: hora + ":00",
-          personas,
-          cancel_token: token,
-          idioma: fila.idioma ?? "es",
-        },
-        { cambio: true },
-      );
-      avisado = true;
-      await anotarEmail(fila.id, true);
-    } catch (err) {
-      console.error("[EMAIL_FAILED] Cambio desde el planning:", err);
-      // El cliente no ha recibido el enlace nuevo: que le siga valiendo el que tiene
-      await guardarFila("reservas", fila.id, { cancel_token: fila.cancel_token }, { token });
-      await anotarEmail(fila.id, false, "No le llegó el email con el cambio");
-    }
-  }
+  const avisado =
+    avisar &&
+    (await avisarCambio(
+      {
+        id: fila.id,
+        nombre: (cambios.nombre as string) ?? fila.nombre,
+        apellido: (cambios.apellido as string) ?? fila.apellido ?? "",
+        email: fila.email!,
+        fecha,
+        hora: hora + ":00",
+        personas,
+        idioma: fila.idioma ?? "es",
+      },
+      token,
+      fila.cancel_token ?? "",
+    ));
   if (pendiente) {
     await sendPushToAll({
       title: "Grupo grande por aprobar",
@@ -494,24 +476,12 @@ export async function cancelarReserva(input: {
   const r = await guardarFila(tablaDe(input.tipo), input.id, { estado: "cancelada" }, { estados: enPie(input.tipo) });
   if (r.error) return { ok: false, error: r.error };
   if (r.n === 0) return { ok: false, error: "estado_cambiado" };
-  let avisado = false;
-  if (input.avisar && input.tipo === "app" && fila.fecha >= fechaServicioBarcelona() && emailReal(fila.email)) {
-    try {
-      await sendCancellationEmail({
-        nombre: fila.nombre,
-        apellido: fila.apellido ?? "",
-        email: fila.email,
-        fecha: fila.fecha,
-        hora: fila.hora,
-        personas: fila.personas,
-        idioma: fila.idioma ?? "es",
-        cancel_token: fila.cancel_token ?? "",
-      });
-      avisado = true;
-    } catch (err) {
-      console.error("[EMAIL_FAILED] Cancelación desde el planning:", err);
-    }
-  }
+  const avisado =
+    Boolean(input.avisar) &&
+    input.tipo === "app" &&
+    fila.fecha >= fechaServicioBarcelona() &&
+    emailReal(fila.email) &&
+    (await avisarCancelacion({ ...fila, apellido: fila.apellido ?? "", email: fila.email, idioma: fila.idioma ?? "es" }, fila.cancel_token ?? ""));
   refrescar();
   return { ok: true, avisado };
 }

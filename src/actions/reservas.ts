@@ -16,6 +16,7 @@ import { requireAdmin, isAdmin } from "@/lib/require-admin";
 import { sendPushToAll } from "@/lib/push";
 import { sendConfirmationWhatsApp, sendPendingWhatsApp } from "@/lib/whatsapp";
 import { fechaServicioBarcelona, todayBarcelona, nowBarcelona, generateTimeSlots } from "@/lib/utils";
+import { avisarCambio, avisarCancelacion, emailReal, reiniciarAvisos } from "@/lib/avisos-cliente";
 import { anotarEmail, cabeReserva, dentroDeHorario, fijarMesaAlLlegar, guardarFila, horasConMesaDia, sigueCabiendo } from "@/lib/motor-db";
 import { headers } from "next/headers";
 import type {
@@ -381,14 +382,16 @@ export async function updateReserva(
     hora?: string;
     personas?: number;
     notas_cliente?: string | null;
-  }
-): Promise<{ ok: boolean; error?: string }> {
+  },
+  /** Mandar al cliente los datos nuevos, si cambia el día, la hora o las personas */
+  avisar = false,
+): Promise<{ ok: boolean; error?: string; avisado?: boolean }> {
   await requireAdmin();
   const serviceClient = createServiceClient();
 
   const { data: current } = await serviceClient
     .from("reservas")
-    .select("fecha, hora, personas")
+    .select("nombre, apellido, email, idioma, estado, cancel_token, fecha, hora, personas")
     .eq("id", id)
     .single();
   if (!current) return { ok: false, error: "not_found" };
@@ -427,21 +430,43 @@ export async function updateReserva(
   // Otro día: las mesas del día anterior no le sirven. Otra hora o más gente: se la vuelve a dar el motor
   if (fechaChanged) Object.assign(payload, { mesas_fijadas: null, duracion_min: null });
   const recolocar = fechaChanged || horaChanged || (updates.personas !== undefined && updates.personas !== current.personas);
+  if (fechaChanged || horaChanged) Object.assign(payload, reiniciarAvisos(newFecha));
+  const email = updates.email ?? current.email;
+  const escribir = avisar && recolocar && current.estado === "confirmada" && emailReal(email);
+  const token = escribir ? randomUUID() : current.cancel_token;
+  if (escribir) payload.cancel_token = token;
   const { error } = await guardarFila("reservas", id, payload, { con018: recolocar ? { mesas_previstas: null } : {} });
   if (error) {
     console.error("Error updating reserva:", error);
     return { ok: false, error };
   }
+  const avisado =
+    escribir &&
+    (await avisarCambio(
+      {
+        id,
+        nombre: updates.nombre ?? current.nombre,
+        apellido: updates.apellido ?? current.apellido,
+        email,
+        fecha: newFecha,
+        hora: newHora,
+        personas: updates.personas ?? current.personas,
+        idioma: current.idioma,
+      },
+      token,
+      current.cancel_token,
+    ));
   revalidatePath("/admin", "layout");
-  return { ok: true };
+  return { ok: true, avisado };
 }
 
 export async function updateEstadoReserva(
   id: string,
-  estado: Reserva["estado"]
-): Promise<{ ok: boolean; error?: string }> {
+  estado: Reserva["estado"],
+  /** Al cancelar: mandar al cliente el email de cancelación */
+  avisar = false,
+): Promise<{ ok: boolean; error?: string; avisado?: boolean }> {
   await requireAdmin();
-  const serviceClient = createServiceClient();
 
   // Al volver a «confirmada» se olvida si se había marcado «Se han ido»
   const vuelve = estado === "confirmada";
@@ -458,8 +483,18 @@ export async function updateEstadoReserva(
   if (n === 0) return { ok: false, error: "estado_cerrado" };
   if (estado === "llegado") await fijarMesaAlLlegar("reservas", id);
 
+  let avisado = false;
+  if (estado === "cancelada" && avisar) {
+    const { data: r } = await createServiceClient()
+      .from("reservas")
+      .select("id, nombre, apellido, email, idioma, cancel_token, fecha, hora, personas")
+      .eq("id", id)
+      .single();
+    if (r && emailReal(r.email) && r.fecha >= fechaServicioBarcelona()) avisado = await avisarCancelacion(r, r.cancel_token);
+  }
+
   revalidatePath("/admin", "layout");
-  return { ok: true };
+  return { ok: true, avisado };
 }
 
 export async function reactivarReserva(
