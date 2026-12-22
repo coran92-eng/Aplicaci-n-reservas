@@ -470,9 +470,9 @@ export function maxPersonasMotor(opciones: Opcion[]): number {
  * Horas de la reserva online en las que cabe un grupo. null = el motor no se aplica
  * (apagado, grupo grande —va como solicitud—, más grande que cualquier mesa, o error al leer): se sigue como antes.
  */
-export async function horasConMesaDia(fecha: string, personas: number, horas?: string[]): Promise<string[] | null> {
+export async function horasConMesaDia(fecha: string, personas: number, horas?: string[], excluirId?: string): Promise<string[] | null> {
   try {
-    const dia = await cargarDia(fecha);
+    const dia = await cargarDia(fecha, { excluirId });
     if (!dia.cfg.bloqueoActivo || esGrupoGrande(personas, dia.cfg) || personas > maxPersonasMotor(dia.opciones)) return null;
     const lista = franjasReservables(fecha, horas ?? generateTimeSlots(), dia.cfg.cierres);
     return horasConMesa(dia.reservas, lista, personas, dia.opciones, dia.cfg.duraciones);

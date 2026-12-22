@@ -740,6 +740,14 @@ export async function getPendingCount(): Promise<number> {
   return count ?? 0;
 }
 
+/** Para el formulario de modificar: horas de ese día con mesa para su grupo, sin contar su propia reserva (null = no se sabe). */
+export async function getHorasParaModificar(token: string, fecha: string): Promise<string[] | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(token) || !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return null;
+  const { data } = await createServiceClient().from("reservas").select("id, personas").eq("cancel_token", token).eq("estado", "confirmada").maybeSingle();
+  const r = data as { id: string; personas: number } | null;
+  return r ? horasConMesaDia(fecha, r.personas, undefined, r.id) : null;
+}
+
 export type ModificarReservaResult = { ok: true; newToken: string; reservaId: string; emailSent: boolean } | { ok: false; error: string };
 
 export async function modificarReserva(

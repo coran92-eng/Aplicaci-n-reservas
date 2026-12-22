@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useTranslations, useLocale } from "next-intl";
 import { useRouter } from "next/navigation";
-import { modificarReserva } from "@/actions/reservas";
+import { getHorasParaModificar, modificarReserva } from "@/actions/reservas";
 import { nowBarcelona } from "@/lib/utils";
 import { AvisoCierre, HoraPicker, momentoDeHora, type EstadoHora, type Momento } from "@/components/forms/HoraPicker";
 import { franjasReservables, type Cierres } from "@/lib/horario";
@@ -57,6 +57,22 @@ export function ModificarForm({ token, locale, today, maxDate, closedDates, fran
   const [success, setSuccess] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // Horas con mesa del día elegido (null: aún no se sabe o ha fallado; el servidor lo comprueba al guardar)
+  const [conMesa, setConMesa] = useState<Set<string> | null>(null);
+  useEffect(() => {
+    if (!selectedDate) return;
+    let vigente = true;
+    setConMesa(null);
+    getHorasParaModificar(token, selectedDate)
+      .then((h) => { if (vigente && h) setConMesa(new Set(h)); })
+      .catch(() => {});
+    return () => { vigente = false; };
+  }, [token, selectedDate]);
+  // Si la hora ya elegida resulta que no tiene mesa, se quita
+  useEffect(() => {
+    if (conMesa) setSelectedTime((h) => (h && !conMesa.has(h) ? null : h));
+  }, [conMesa]);
+
   const now = new Date();
   const [calYear, setCalYear] = useState(now.getFullYear());
   const [calMonth, setCalMonth] = useState(now.getMonth() + 1);
@@ -91,7 +107,8 @@ export function ModificarForm({ token, locale, today, maxDate, closedDates, fran
   function estadoHora(slot: string): EstadoHora {
     const [hh, mm] = slot.split(":").map(Number);
     if (nowMins >= 0 && hh !== 0 && hh * 60 + mm - nowMins < 15) return "pasada";
-    return blockedOnDate.has(slot) ? "bloqueada" : "libre";
+    if (blockedOnDate.has(slot)) return "bloqueada";
+    return conMesa && !conMesa.has(slot) ? "lleno" : "libre";
   }
   // Solo las horas de ese día (hasta una hora antes de cerrar)
   const horas = selectedDate ? franjasReservables(selectedDate, allSlots, cierres) : allSlots;
