@@ -50,6 +50,8 @@ export function ocupacionPorDia(filas: ReadonlyArray<{ fecha: string; personas: 
   return { personas, reservas };
 }
 
+type Franjas = readonly string[] | ((fecha: string) => readonly string[]);
+
 /**
  * Días sin ninguna hora libre en la app para una mesa de `personasRef`, con la misma regla que
  * getAvailableSlots (franjas bloqueadas y, si está activo, el tope por franja). No tiene en cuenta
@@ -58,7 +60,8 @@ export function ocupacionPorDia(filas: ReadonlyArray<{ fecha: string; personas: 
 export function diasLlenos(opts: {
   filas: ReadonlyArray<{ fecha: string; hora: string; personas: number }>;
   bloqueadas: ReadonlyArray<{ fecha: string; hora: string }>;
-  franjas: readonly string[];
+  /** Las horas que se pueden reservar: una lista, o las de cada día (el cierre cambia según el día) */
+  franjas: Franjas;
   topeActivo: boolean;
   topePersonas: number;
   personasRef?: number;
@@ -88,7 +91,7 @@ export function diasLlenos(opts: {
   for (const fecha of candidatos) {
     const bloq = bloqueadasPorDia.get(fecha);
     const ocu = ocupacion.get(fecha) ?? {};
-    const quedaHueco = franjas.some((franja) => {
+    const quedaHueco = (typeof franjas === "function" ? franjas(fecha) : franjas).some((franja) => {
       if (bloq?.has(franja)) return false;
       if (topeActivo && (ocu[franja] ?? 0) + personasRef > topePersonas) return false;
       return true;
@@ -105,7 +108,7 @@ export function diasLlenos(opts: {
 export function nivelesPorDia(opts: {
   filas: ReadonlyArray<{ fecha: string; hora: string; personas: number }>;
   bloqueadas: ReadonlyArray<{ fecha: string; hora: string }>;
-  franjas: readonly string[];
+  franjas: Franjas;
   topeActivo: boolean;
   topePersonas: number;
 }): Record<string, NivelDia> {

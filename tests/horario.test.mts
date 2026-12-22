@@ -1,7 +1,8 @@
 // Pruebas del horario de reservas por día de la semana. `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { avisoCierre, franjasReservables, leerCierres, ultimaReserva, CIERRES_POR_DEFECTO } from "../src/lib/horario.ts";
+import { avisoCierre, duracionesDeConfig, franjasReservables, leerCierres, textoCierre, ultimaReserva, CIERRES_POR_DEFECTO } from "../src/lib/horario.ts";
+import { nivelesPorDia } from "../src/lib/nivel-dia.ts";
 
 const FRANJAS: string[] = [];
 for (let h = 8; h < 24; h++) for (let m = 0; m < 60; m += 15) if (!(h === 8 && m < 30)) FRANJAS.push(`${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`);
@@ -43,4 +44,27 @@ test("los cierres guardados en Ajustes mandan; si están mal, valen los de siemp
   assert.equal(franjasReservables("2026-12-28", FRANJAS, leerCierres({ "1": "00:00" })).at(-1), "23:00");
   assert.deepEqual(leerCierres("no vale"), CIERRES_POR_DEFECTO);
   assert.deepEqual(leerCierres({ "1": "25:99" }), CIERRES_POR_DEFECTO);
+});
+
+test("las duraciones para el aviso salen de Ajustes; lo que falta o está mal, como siempre", () => {
+  const def = { desayuno: 60, comida: 90, tarde: 90, cena: 135, noche: 90 };
+  assert.deepEqual(duracionesDeConfig({ duracion_cena_min: 120, duracion_noche_min: 5 }, def), { ...def, cena: 120 });
+});
+
+test("el cierre se dice «a las 23:00», pero «a la 1:30»", () => {
+  assert.deepEqual(textoCierre("23:00"), { hora: "23:00", una: false });
+  assert.deepEqual(textoCierre("00:00"), { hora: "00:00", una: false });
+  assert.deepEqual(textoCierre("01:30"), { hora: "1:30", una: true });
+});
+
+test("un lunes con todas sus horas reservables bloqueadas sale «lleno», aunque queden las de después del cierre", () => {
+  const bloqueadas = franjasReservables("2026-12-28", FRANJAS).map((hora) => ({ fecha: "2026-12-28", hora: hora + ":00" }));
+  const niveles = nivelesPorDia({
+    filas: [],
+    bloqueadas,
+    franjas: (fecha) => franjasReservables(fecha, FRANJAS),
+    topeActivo: false,
+    topePersonas: 30,
+  });
+  assert.equal(niveles["2026-12-28"], "full");
 });

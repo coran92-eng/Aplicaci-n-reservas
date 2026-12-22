@@ -1,18 +1,17 @@
 "use client";
 
-import { useState, useEffect, useCallback, useRef } from "react";
+import { useState, useEffect, useCallback } from "react";
+import Link from "next/link";
 import {
   ChevronRight,
   Users,
   AlertCircle,
-  Volume2,
-  VolumeX,
   CheckCheck,
 } from "lucide-react";
-import { cn, formatTime, todayBarcelona, nowBarcelona } from "@/lib/utils";
+import { cn, formatTime, fechaServicioBarcelona, minutosServicioAhora } from "@/lib/utils";
+import { CANAL_LABEL, apunteApp, conRetraso, ordenarPorHora, totalesDia, turnoDe, visiblesEnElDia, type Apunte } from "@/lib/canales";
 import { ReservationModal } from "./ReservationModal";
 import type { Reserva } from "@/lib/supabase/types";
-import { createClient } from "@/lib/supabase/client";
 import { updateEstadoReserva } from "@/actions/reservas";
 
 // ─── Status configuration ────────────────────────────────────────────────────
@@ -56,25 +55,8 @@ const STATUS_CONFIG: Record<string, StatusConfig> = {
   },
 };
 
-// ─── Audio ────────────────────────────────────────────────────────────────────
-
-function playNotificationBeep() {
-  try {
-    const ctx = new AudioContext();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.type = "sine";
-    osc.frequency.setValueAtTime(880, ctx.currentTime);
-    gain.gain.setValueAtTime(0.3, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.6);
-    osc.start(ctx.currentTime);
-    osc.stop(ctx.currentTime + 0.6);
-    osc.onended = () => ctx.close();
-  } catch {
-    /* Web Audio unavailable */
-  }
+function EtiquetaCanal({ texto }: { texto: string }) {
+  return <span className="inline-block mt-1 rounded-full border border-gray-300 bg-gray-50 px-2 py-0.5 text-xs font-semibold text-gray-700">{texto}</span>;
 }
 
 // ─── Section header ───────────────────────────────────────────────────────────
@@ -103,6 +85,8 @@ function SectionHeader({
 
 interface Props {
   reservas: Reserva[];
+  /** TheFork, WhatsApp, teléfono y las apuntadas en el bar: se editan en el planning */
+  externas: Apunte[];
   currentDate: string;
 }
 
@@ -110,21 +94,14 @@ interface Props {
 
 export function ReservationList({
   reservas: initialReservas,
+  externas,
   currentDate,
 }: Props) {
   const [reservas, setReservas] = useState(initialReservas);
   const [selected, setSelected] = useState<Reserva | null>(null);
-  const [newIds, setNewIds] = useState<Set<string>>(new Set());
-  const [now, setNow] = useState(() => nowBarcelona());
-  const [soundEnabled, setSoundEnabled] = useState(false);
+  const [reloj, setReloj] = useState(() => ({ hoy: fechaServicioBarcelona(), ahora: minutosServicioAhora() }));
   const [markingArrived, setMarkingArrived] = useState<string | null>(null);
-  const soundEnabledRef = useRef(soundEnabled);
-  soundEnabledRef.current = soundEnabled;
-
-  useEffect(() => {
-    const saved = localStorage.getItem("admin_sound") === "1";
-    setSoundEnabled(saved);
-  }, []);
+  const [errorLlegada, setErrorLlegada] = useState(false);
 
   // Reconciliar con el servidor cuando la página se refresca (router.refresh):
   // sin esto el estado local quedaría congelado con las reservas del montaje.
@@ -132,73 +109,11 @@ export function ReservationList({
     setReservas(initialReservas);
   }, [initialReservas]);
 
-  function toggleSound() {
-    setSoundEnabled((prev) => {
-      const next = !prev;
-      localStorage.setItem("admin_sound", next ? "1" : "0");
-      if (next) playNotificationBeep();
-      return next;
-    });
-  }
-
-  // Keep `now` fresh for late-arrival alerts (only matters when viewing today)
+  // Hora al día para los avisos de retraso
   useEffect(() => {
-    if (currentDate !== todayBarcelona()) return;
-    const id = setInterval(() => setNow(nowBarcelona()), 30_000);
+    const id = setInterval(() => setReloj({ hoy: fechaServicioBarcelona(), ahora: minutosServicioAhora() }), 30_000);
     return () => clearInterval(id);
-  }, [currentDate]);
-
-  useEffect(() => {
-    const supabase = createClient();
-
-    const channel = supabase
-      .channel(`admin-reservas-${currentDate}`)
-      .on(
-        "postgres_changes",
-        {
-          event: "INSERT",
-          schema: "public",
-          table: "reservas",
-          filter: `fecha=eq.${currentDate}`,
-        },
-        (payload) => {
-          const nueva = payload.new as Reserva;
-          setReservas((prev) => {
-            if (prev.some((r) => r.id === nueva.id)) return prev;
-            return [...prev, nueva];
-          });
-          setNewIds((prev) => new Set([...prev, nueva.id]));
-          setTimeout(() => {
-            setNewIds((prev) => {
-              const next = new Set(prev);
-              next.delete(nueva.id);
-              return next;
-            });
-          }, 30_000);
-          if (soundEnabledRef.current) playNotificationBeep();
-        }
-      )
-      .on(
-        "postgres_changes",
-        {
-          event: "UPDATE",
-          schema: "public",
-          table: "reservas",
-          filter: `fecha=eq.${currentDate}`,
-        },
-        (payload) => {
-          const updated = payload.new as Reserva;
-          setReservas((prev) =>
-            prev.map((r) => (r.id === updated.id ? updated : r))
-          );
-        }
-      )
-      .subscribe();
-
-    return () => {
-      supabase.removeChannel(channel);
-    };
-  }, [currentDate]);
+  }, []);
 
   function handleUpdate(id: string, updates: Partial<Reserva>) {
     setReservas((prev) =>
@@ -213,6 +128,7 @@ export function ReservationList({
     async (id: string, e: React.MouseEvent) => {
       e.stopPropagation();
       setMarkingArrived(id);
+      setErrorLlegada(false);
       // Capture current state before optimistic update for rollback
       let prevEstado: Reserva["estado"] = "confirmada";
       setReservas((prev) => {
@@ -222,60 +138,34 @@ export function ReservationList({
           r.id === id ? { ...r, estado: "llegado" } : r
         );
       });
-      await updateEstadoReserva(id, "llegado").catch(() => {
+      const res = await updateEstadoReserva(id, "llegado").catch(() => ({ ok: false }));
+      if (!res.ok) {
         setReservas((prev) =>
           prev.map((r) => (r.id === id ? { ...r, estado: prevEstado } : r))
         );
-      });
+        setErrorLlegada(true);
+      }
       setMarkingArrived(null);
     },
     []
   );
 
-  const isToday = currentDate === todayBarcelona();
-  const nowMinutes = now.getHours() * 60 + now.getMinutes();
+  const isToday = currentDate === reloj.hoy;
 
-  function isLate(reserva: Reserva): boolean {
-    if (!isToday || reserva.estado !== "confirmada") return false;
-    const [hh, mm] = reserva.hora.split(":").map(Number);
-    return hh * 60 + mm + 15 < nowMinutes;
-  }
-
-  // Sort: midnight slots last, then alphabetical by time
-  const sorted = [...reservas].sort((a, b) => {
-    const aH = a.hora.slice(0, 5);
-    const bH = b.hora.slice(0, 5);
-    const aIsNight = aH.startsWith("00:");
-    const bIsNight = bH.startsWith("00:");
-    if (aIsNight && !bIsNight) return 1;
-    if (!aIsNight && bIsNight) return -1;
-    return aH.localeCompare(bH);
+  // Todos los canales juntos, en orden de servicio (las 00:xx, al final)
+  const porId = new Map(reservas.map((r) => [r.id, r]));
+  const lista = ordenarPorHora(visiblesEnElDia([...reservas.map(apunteApp), ...externas]));
+  const turnos = [
+    { clave: "almuerzo", label: "Almuerzo" },
+    { clave: "cena", label: "Cena" },
+    { clave: "madrugada", label: "Madrugada" },
+  ].map((t) => {
+    const filas = lista.filter((r) => turnoDe(r.hora) === t.clave);
+    return { ...t, filas, ...totalesDia(filas) };
   });
-
-  // ── Derived totals (exclude cancelled/rejected) ──────────────────────────
-  const activeReservas = reservas.filter(
-    (r) => r.estado !== "cancelada" && r.estado !== "rechazada"
-  );
-  const totalReservas = activeReservas.length;
-  const totalPersonas = activeReservas.reduce((sum, r) => sum + r.personas, 0);
-
-  // ── Split into sections ──────────────────────────────────────────────────
-  const almuerzo = sorted.filter((r) => {
-    const h = r.hora.slice(0, 5);
-    return !h.startsWith("00:") && h < "17:00";
-  });
-  const cena = sorted.filter((r) => {
-    const h = r.hora.slice(0, 5);
-    return !h.startsWith("00:") && h >= "17:00";
-  });
-  const madrugada = sorted.filter((r) => r.hora.slice(0, 5).startsWith("00:"));
-
-  const almuerzoPersonas = almuerzo.reduce((s, r) => s + r.personas, 0);
-  const cenaPersonas = cena.reduce((s, r) => s + r.personas, 0);
-  const madrugadaPersonas = madrugada.reduce((s, r) => s + r.personas, 0);
 
   // ── Empty state ──────────────────────────────────────────────────────────
-  if (reservas.length === 0) {
+  if (lista.length === 0) {
     return (
       <div className="flex flex-col items-center justify-center py-32 px-8 text-center">
         <div className="w-16 h-16 rounded-2xl bg-gray-100 flex items-center justify-center mb-4">
@@ -294,8 +184,8 @@ export function ReservationList({
     const status = STATUS_CONFIG[reserva.estado] ?? STATUS_CONFIG.confirmada;
     const isCancelled =
       reserva.estado === "cancelada" || reserva.estado === "rechazada";
-    const isNew = newIds.has(reserva.id);
-    const late = isLate(reserva);
+    const late = conRetraso(reserva, isToday, reloj.ahora);
+    const sinReserva = apunteApp(reserva).canal === "sin_reserva";
     const isConfirmada = reserva.estado === "confirmada";
 
     return (
@@ -304,8 +194,7 @@ export function ReservationList({
           className={cn(
             "bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden",
             status.border,
-            isNew && "ring-2 ring-amber-400 ring-offset-1",
-            late && !isNew && "ring-2 ring-red-500"
+            late && "ring-2 ring-red-500"
           )}
         >
           {/* Main button — opens modal */}
@@ -334,6 +223,7 @@ export function ReservationList({
               >
                 {reserva.nombre} {reserva.apellido}
               </p>
+              {sinReserva && <EtiquetaCanal texto={CANAL_LABEL.sin_reserva} />}
               {!isCancelled && reserva.telefono && (
                 <p className="text-sm text-gray-400 mt-0.5 truncate">
                   {reserva.telefono}
@@ -401,73 +291,78 @@ export function ReservationList({
     );
   }
 
-  return (
-    <>
-      {/* ── Top bar: totals + sound toggle ─────────────────────────────── */}
-      <div className="flex items-center justify-between px-4 pt-4 pb-2">
-        <span className="text-xs text-gray-400">
-          {totalReservas} {totalReservas === 1 ? "reserva" : "reservas"} ·{" "}
-          {totalPersonas} {totalPersonas === 1 ? "persona" : "personas"}
-        </span>
-        <button
-          type="button"
-          onClick={toggleSound}
+  // ── Reserva de TheFork, WhatsApp, teléfono o del bar: se abre en el planning ──
+  function TarjetaExterna({ r }: { r: Apunte }) {
+    const status = STATUS_CONFIG[r.estado] ?? STATUS_CONFIG.confirmada;
+    const cancelada = r.estado === "cancelada";
+    const late = conRetraso(r, isToday, reloj.ahora);
+
+    return (
+      <div className="mx-3 mb-2">
+        <Link
+          href={`/admin/planning/${currentDate}?reserva=${r.id}`}
           className={cn(
-            "flex items-center gap-2 h-9 px-3 rounded-xl text-sm font-medium transition-colors",
-            soundEnabled
-              ? "bg-green-50 text-green-700 border border-green-200"
-              : "bg-gray-100 text-gray-500 hover:bg-gray-200"
+            "flex items-center gap-4 px-4 py-4 bg-white rounded-2xl border border-gray-100 shadow-sm overflow-hidden",
+            status.border,
+            late && "ring-2 ring-red-500"
           )}
         >
-          {soundEnabled ? (
-            <Volume2 className="h-4 w-4" />
-          ) : (
-            <VolumeX className="h-4 w-4" />
-          )}
-          {soundEnabled ? "Sonido activo" : "Sin sonido"}
-        </button>
+          <span className={cn("text-[22px] font-bold tabular-nums w-16 shrink-0", cancelada ? "line-through text-gray-400" : "text-gray-900")}>
+            {r.hora}
+          </span>
+          <span className="flex-1 min-w-0">
+            <span className={cn("block text-[15px] font-semibold truncate", cancelada ? "line-through text-gray-400" : "text-gray-900")}>
+              {r.nombre}
+            </span>
+            <EtiquetaCanal texto={CANAL_LABEL[r.canal]} />
+            {!cancelada && r.telefono && <span className="block text-sm text-gray-400 mt-0.5 truncate">{r.telefono}</span>}
+            {!cancelada && r.notas && (
+              <span className="block text-xs text-amber-700 bg-amber-50 rounded px-1.5 py-0.5 mt-1 line-clamp-2 leading-snug">{r.notas}</span>
+            )}
+            <span className="block text-xs text-gray-500 underline mt-1">Abrir en el planning</span>
+          </span>
+          <span className="flex flex-col items-end gap-1.5 shrink-0">
+            <span className="flex items-center gap-1 text-sm text-gray-500">
+              <Users className="h-4 w-4" />
+              {r.personas}p
+            </span>
+            {late ? (
+              <span className="flex items-center gap-1 text-xs font-semibold text-red-600 bg-red-50 border border-red-200 rounded-full px-2 py-0.5">
+                <AlertCircle className="h-3 w-3" />
+                Retraso
+              </span>
+            ) : (
+              <span className={cn("text-xs font-medium px-2 py-0.5 rounded-full", status.badge)}>{status.label}</span>
+            )}
+          </span>
+          <ChevronRight className="h-5 w-5 text-gray-300 shrink-0" />
+        </Link>
       </div>
+    );
+  }
 
-      {/* ── Almuerzo section ─────────────────────────────────────────────── */}
-      {almuerzo.length > 0 && (
-        <section>
-          <SectionHeader
-            label="Almuerzo"
-            count={almuerzo.length}
-            personas={almuerzoPersonas}
-          />
-          {almuerzo.map((reserva) => (
-            <ReservationCard key={reserva.id} reserva={reserva} />
-          ))}
-        </section>
+  return (
+    <>
+      {errorLlegada && (
+        <p role="alert" className="mx-4 mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          No se ha podido marcar la llegada. Actualiza la página y vuelve a probar.
+        </p>
       )}
 
-      {/* ── Cena section ─────────────────────────────────────────────────── */}
-      {cena.length > 0 && (
-        <section>
-          <SectionHeader
-            label="Cena"
-            count={cena.length}
-            personas={cenaPersonas}
-          />
-          {cena.map((reserva) => (
-            <ReservationCard key={reserva.id} reserva={reserva} />
-          ))}
-        </section>
-      )}
-
-      {/* ── Madrugada section ────────────────────────────────────────────── */}
-      {madrugada.length > 0 && (
-        <section>
-          <SectionHeader
-            label="Madrugada"
-            count={madrugada.length}
-            personas={madrugadaPersonas}
-          />
-          {madrugada.map((reserva) => (
-            <ReservationCard key={reserva.id} reserva={reserva} />
-          ))}
-        </section>
+      {turnos.map(
+        (t) =>
+          t.filas.length > 0 && (
+            <section key={t.clave}>
+              <SectionHeader label={t.label} count={t.reservas} personas={t.personas} />
+              {t.filas.map((f) =>
+                f.tipo === "app" ? (
+                  <ReservationCard key={f.id} reserva={porId.get(f.id)!} />
+                ) : (
+                  <TarjetaExterna key={f.id} r={f} />
+                )
+              )}
+            </section>
+          )
       )}
 
       {/* ── Modal ────────────────────────────────────────────────────────── */}

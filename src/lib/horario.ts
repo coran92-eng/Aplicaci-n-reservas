@@ -70,3 +70,19 @@ export function avisoCierre(fecha: string, hora: string, duracionMin: number, ci
   const cierre = horaCierre(fecha, cierres);
   return minutosServicio(hora) + duracionMin > minutosServicio(cierre) ? cierre : null;
 }
+
+/** Cuánto ocupa la mesa según Ajustes (configuracion.duracion_*_min). Lo que falta o está mal, como siempre. */
+export function duracionesDeConfig<T extends object>(config: Record<string, unknown>, porDefecto: T): T {
+  const out = { ...porDefecto } as Record<string, number>;
+  for (const k of Object.keys(out)) {
+    const v = config[`duracion_${k}_min`];
+    if (typeof v === "number" && v >= 15 && v <= 600) out[k] = v;
+  }
+  return out as T;
+}
+
+/** La hora de cierre para escribirla: «23:00», o «1:30» (que en castellano y catalán lleva «la», no «las»). */
+export function textoCierre(cierre: string): { hora: string; una: boolean } {
+  const una = cierre.startsWith("01:");
+  return { hora: una ? cierre.slice(1) : cierre, una };
+}

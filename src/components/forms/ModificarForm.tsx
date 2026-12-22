@@ -7,7 +7,9 @@ import { useTranslations, useLocale } from "next-intl";
 import { useRouter } from "next/navigation";
 import { modificarReserva } from "@/actions/reservas";
 import { nowBarcelona } from "@/lib/utils";
-import { HoraPicker, momentoDeHora, type EstadoHora, type Momento } from "@/components/forms/HoraPicker";
+import { AvisoCierre, HoraPicker, momentoDeHora, type EstadoHora, type Momento } from "@/components/forms/HoraPicker";
+import { franjasReservables, type Cierres } from "@/lib/horario";
+import type { Duraciones } from "@/lib/motor";
 
 function getMonthLabel(year: number, month: number, locale: string) {
   const code = locale === "ca" ? "ca-ES" : locale === "en" ? "en-GB" : "es-ES";
@@ -39,9 +41,11 @@ interface Props {
   closedDates: Set<string>;
   franjasBloqueadas: { fecha: string; hora: string }[];
   allSlots: string[];
+  cierres: Cierres;
+  duraciones: Duraciones;
 }
 
-export function ModificarForm({ token, locale, today, maxDate, closedDates, franjasBloqueadas, allSlots }: Props) {
+export function ModificarForm({ token, locale, today, maxDate, closedDates, franjasBloqueadas, allSlots, cierres, duraciones }: Props) {
   const t = useTranslations("modification");
   const tf = useTranslations("form");
   const currentLocale = useLocale(); // fallback if locale prop not forwarded
@@ -89,16 +93,22 @@ export function ModificarForm({ token, locale, today, maxDate, closedDates, fran
     if (nowMins >= 0 && hh !== 0 && hh * 60 + mm - nowMins < 15) return "pasada";
     return blockedOnDate.has(slot) ? "bloqueada" : "libre";
   }
-  const hayHoras = allSlots.some((s) => estadoHora(s) === "libre");
+  // Solo las horas de ese día (hasta una hora antes de cerrar)
+  const horas = selectedDate ? franjasReservables(selectedDate, allSlots, cierres) : allSlots;
+  const hayHoras = horas.some((s) => estadoHora(s) === "libre");
 
   async function handleSubmit() {
     if (!selectedDate || !selectedTime) return;
     setSaving(true);
     setError(null);
-    const result = await modificarReserva(token, { fecha: selectedDate, hora: selectedTime });
+    const result = await modificarReserva(token, { fecha: selectedDate, hora: selectedTime }).catch(
+      () => ({ ok: false as const, error: "generic" }),
+    );
     setSaving(false);
     if (result.ok) {
-      router.push(`/${locale || currentLocale}/confirmada/${result.reservaId}?token=${encodeURIComponent(result.newToken)}`);
+      const qs = new URLSearchParams({ token: result.newToken });
+      if (!result.emailSent) qs.set("email", "no");
+      router.push(`/${locale || currentLocale}/confirmada/${result.reservaId}?${qs}`);
       return;
     } else {
       const key = `error_${result.error}` as Parameters<typeof t>[0];
@@ -169,7 +179,7 @@ export function ModificarForm({ token, locale, today, maxDate, closedDates, fran
           </p>
           {hayHoras ? (
             <HoraPicker
-              horas={allSlots}
+              horas={horas}
               estado={estadoHora}
               seleccion={selectedTime}
               onSelect={(h) => { setSelectedTime(h); setMomento(momentoDeHora(h)); }}
@@ -180,6 +190,7 @@ export function ModificarForm({ token, locale, today, maxDate, closedDates, fran
           ) : (
             <p className="cdm-note">{tf("no_slots")}</p>
           )}
+          {selectedTime && <AvisoCierre fecha={selectedDate} hora={selectedTime} cierres={cierres} duraciones={duraciones} />}
         </div>
       )}
 

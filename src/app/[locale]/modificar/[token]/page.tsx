@@ -7,6 +7,8 @@ import { ModificarForm } from "@/components/forms/ModificarForm";
 import Link from "next/link";
 import type { Metadata } from "next";
 import { Shell } from "@/components/site/Shell";
+import { duracionesDeConfig, leerCierres } from "@/lib/horario";
+import { DURACIONES_POR_DEFECTO } from "@/lib/motor";
 
 // Página personal de cada reserva: fuera de los buscadores
 export const metadata: Metadata = { robots: { index: false, follow: false } };
@@ -69,7 +71,10 @@ export default async function ModificarPage({
   const closedDates = new Set((diasCerradosData ?? []).map((d: { fecha: string }) => d.fecha));
   const franjasBloqueadas = (franjasData ?? []) as { fecha: string; hora: string }[];
   const allSlots = generateTimeSlots();
-  const maxDate = addDaysToDate(today, 90);
+  const { data: configRows } = await supabase.from("configuracion").select("clave, valor");
+  const config: Record<string, unknown> = {};
+  for (const row of (configRows ?? []) as { clave: string; valor: unknown }[]) config[row.clave] = row.valor;
+  const maxDate = addDaysToDate(today, (config.antelacion_maxima_dias as number) ?? 90);
 
   return (
     <Shell>
@@ -99,6 +104,8 @@ export default async function ModificarPage({
             closedDates={closedDates}
             franjasBloqueadas={franjasBloqueadas}
             allSlots={allSlots}
+            cierres={leerCierres(config.cierres_semana)}
+            duraciones={duracionesDeConfig(config, DURACIONES_POR_DEFECTO)}
           />
         </div>
         <p className="cdm-center" style={{ marginTop: 18 }}>

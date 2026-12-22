@@ -7,6 +7,8 @@ import { todayBarcelona, addDaysToDate, generateTimeSlots } from "@/lib/utils";
 import { normalizaOrigen } from "@/lib/origen";
 import { MAX_PERSONAS_ONLINE } from "@/lib/validations";
 import { nivelesPorDia } from "@/lib/nivel-dia";
+import { duracionesDeConfig, franjasReservables, leerCierres } from "@/lib/horario";
+import { DURACIONES_POR_DEFECTO } from "@/lib/motor";
 
 type SP = Record<string, string | string[] | undefined>;
 
@@ -71,11 +73,16 @@ export default async function HomePage({
   const topePersonas = (config.tope_por_franja_personas as number) ?? 30;
   const topeActivo = Boolean(config.tope_por_franja_activo);
 
+  // Cada día cierra a una hora: de ella salen las horas que se ofrecen
+  const cierres = leerCierres(config.cierres_semana);
+  const duraciones = duracionesDeConfig(config, DURACIONES_POR_DEFECTO);
+  const slots = generateTimeSlots();
+
   // Color de cada día del calendario (src/lib/nivel-dia.ts): verde, amarillo, naranja o rojo si está lleno
   const dayLevels = nivelesPorDia({
     filas: (occ ?? []) as { fecha: string; hora: string; personas: number }[],
     bloqueadas: franjasBloqueadas,
-    franjas: generateTimeSlots(),
+    franjas: (fecha) => franjasReservables(fecha, slots, cierres),
     topeActivo,
     topePersonas,
   });
@@ -106,6 +113,8 @@ export default async function HomePage({
             limiteGrupo={limiteGrupo}
             antelacionMax={antelacionMax}
             dayLevels={dayLevels}
+            cierres={cierres}
+            duraciones={duraciones}
             initialPersonas={initialPersonas}
             initialFecha={initialFecha}
             origen={origen}

@@ -4,7 +4,7 @@ import { useState, useRef, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ChevronLeft, ChevronRight, Home, CalendarDays, Plus } from "lucide-react";
-import { addDaysToDate, todayBarcelona } from "@/lib/utils";
+import { addDaysToDate, fechaServicioBarcelona } from "@/lib/utils";
 import { WalkinModal } from "./WalkinModal";
 
 interface Props {
@@ -31,7 +31,7 @@ function getMonthLabel(year: number, month: number): string {
 const DAY_HEADERS = ["Lu", "Ma", "Mi", "Ju", "Vi", "Sá", "Do"];
 
 export function DayNavigation({ currentDate, totalReservas, totalPersonas }: Props) {
-  const today = todayBarcelona();
+  const today = fechaServicioBarcelona(); // hasta las 6:00, «hoy» es la noche anterior
   const router = useRouter();
   const isToday = currentDate === today;
   const prevDate = addDaysToDate(currentDate, -1);

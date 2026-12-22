@@ -122,8 +122,34 @@ export function RegistroStats({ stats }: { stats: RegistroStats }) {
         <StatCard
           title="Ocupación hoy"
           value={stats.ocupacionHoyPct !== null ? `${stats.ocupacionHoyPct}%` : "—"}
-          hint="aprox. sobre aforo estimado del día"
+          hint="aprox. sobre aforo estimado, con los sin reserva"
         />
+      </div>
+
+      <SectionLabel>Sin reserva · visitas, aparte de las reservas</SectionLabel>
+      <div className="grid grid-cols-3 gap-3">
+        {[
+          { title: "Hoy", m: stats.sinReserva.hoy },
+          { title: "Esta semana", m: stats.sinReserva.semana },
+          { title: "Este mes", m: stats.sinReserva.mes },
+        ].map(({ title, m }) => (
+          <StatCard key={title} title={title} value={String(m.reservas)} unit={m.reservas === 1 ? "mesa" : "mesas"} hint={`${m.comensales} comensales`} />
+        ))}
+      </div>
+
+      <SectionLabel>Por canal · reservas de los últimos 30 días</SectionLabel>
+      <div className="bg-white border border-gray-200 rounded-xl p-4" data-canales>
+        {stats.canales.length > 0 ? (
+          <ul className="flex flex-wrap gap-x-6 gap-y-2 text-sm">
+            {stats.canales.map((c) => (
+              <li key={c.label} className="text-gray-700">
+                {c.label} <span className="font-semibold text-gray-900 tabular-nums">{c.reservas}</span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="text-sm text-gray-500">Sin reservas en los últimos 30 días.</p>
+        )}
       </div>
 
       <SectionLabel>Patrones y calidad</SectionLabel>
@@ -161,7 +187,7 @@ export function RegistroStats({ stats }: { stats: RegistroStats }) {
         />
       </div>
 
-      <SectionLabel>De dónde llegan · reservas creadas desde el lunes pasado</SectionLabel>
+      <SectionLabel>De dónde llegan · reservas de la web creadas desde el lunes pasado</SectionLabel>
       <div className="bg-white border border-gray-200 rounded-xl p-4" data-origenes>
         {stats.origenes && stats.origenes.length > 0 ? (
           <ul className="space-y-2">

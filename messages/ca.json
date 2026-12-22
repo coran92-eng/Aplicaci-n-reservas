@@ -71,7 +71,8 @@
       "required": "Aquest camp és obligatori"
     },
     "mes_anterior": "Mes anterior",
-    "mes_siguiente": "Mes següent"
+    "mes_siguiente": "Mes següent",
+    "aviso_cierre": "Aquest dia tanquem a {una, select, si {la} other {les}} {hora}."
   },
   "confirmation": {
     "title": "Reserva confirmada!",
@@ -84,12 +85,14 @@
     "people": "Persones",
     "name": "Nom",
     "comments": "Comentaris",
-    "email_not_sent": "Correu no enviat",
     "cancel_info": "Necessites cancel·lar? Fes servir l'enllaç que t'hem enviat per correu.",
     "pending_info": "Els grups grans requereixen confirmació manual. Rebràs un correu amb la resposta en les properes hores.",
     "address": "Com arribar",
     "back_home": "Tornar a l'inici",
-    "modify_link": "Canviar data o hora"
+    "modify_link": "Canviar data o hora",
+    "email_fail": "La teva reserva està confirmada, però no t’hem pogut enviar el correu. Desa aquesta pàgina o truca’ns al <tel>{telefono}</tel>.",
+    "email_fail_pending": "Hem rebut la teva sol·licitud, però no t’hem pogut enviar el correu. Desa aquesta pàgina i, si no en tens notícies, truca’ns al <tel>{telefono}</tel>.",
+    "cancel_link": "Cancel·lar reserva"
   },
   "modification": {
     "title": "Modificar reserva",
