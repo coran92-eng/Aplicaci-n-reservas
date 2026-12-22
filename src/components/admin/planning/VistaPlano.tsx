@@ -86,7 +86,8 @@ export function VistaPlano({
   const esAhora = hora === "" && ahoraMin !== null;
 
   function estadoMesa(mesa: string): { estado: Estado; r: PlanningReserva | null; hasta: number | null } {
-    const deLaMesa = data.reservas.filter((r) => r.opcion?.mesas.includes(mesa)).sort((a, b) => a.inicio - b.inicio);
+    // Mirando «ahora», los que ya se han ido no ocupan; en otra hora se ve lo que hubo
+    const deLaMesa = data.reservas.filter((r) => !(esAhora && r.terminada) && r.opcion?.mesas.includes(mesa)).sort((a, b) => a.inicio - b.inicio);
     const ahora = deLaMesa.find((r) => r.inicio <= t && t < r.inicio + r.duracion);
     if (ahora) {
       if (ahora.estado === "llegado") return { estado: "ocupada", r: ahora, hasta: null };

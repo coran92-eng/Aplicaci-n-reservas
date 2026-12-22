@@ -49,13 +49,13 @@ export function VistaAhora({
     .filter((r) => r.estado !== "llegado" && r.inicio <= ahoraMin + VENTANA && r.inicio + r.duracion > ahoraMin)
     .sort((a, b) => a.inicio - b.inicio);
   const enMesa = todas
-    .filter((r) => r.estado === "llegado" && r.inicio <= ahoraMin + 30 && ahoraMin < r.inicio + r.duracion)
+    .filter((r) => r.estado === "llegado" && (!r.terminada || r.pendiente) && r.inicio <= ahoraMin + 30 && ahoraMin < r.inicio + r.duracion)
     .sort((a, b) => horaSalida(a) - horaSalida(b));
   const masTarde = todas.filter((r) => r.estado !== "llegado" && r.inicio > ahoraMin + VENTANA);
 
   const libres: { mesa: string; hasta: number | null }[] = [];
   for (const mesa of data.mesas) {
-    const deLaMesa = data.reservas.filter((r) => r.opcion?.mesas.includes(mesa));
+    const deLaMesa = data.reservas.filter((r) => !r.terminada && r.opcion?.mesas.includes(mesa));
     if (deLaMesa.some((r) => r.inicio <= ahoraMin && ahoraMin < r.inicio + r.duracion)) continue;
     const prox = deLaMesa.filter((r) => r.inicio > ahoraMin).sort((a, b) => a.inicio - b.inicio)[0];
     libres.push({ mesa, hasta: prox ? prox.inicio : null });
@@ -117,9 +117,11 @@ export function VistaAhora({
                           <Phone className="h-5 w-5" aria-hidden="true" /> <span className="md:sr-only lg:not-sr-only">Llamar</span>
                         </a>
                       )}
-                      <BotonConfirmar onConfirm={() => acciones.noVino(r)} disabled={r.pendiente === "no_show"} className={`${BOTON_PELIGRO} whitespace-nowrap`}>
-                        No vino
-                      </BotonConfirmar>
+                      {r.estado !== "pendiente_aprobacion" && (
+                        <BotonConfirmar onConfirm={() => acciones.noVino(r)} disabled={r.pendiente === "no_show"} className={`${BOTON_PELIGRO} whitespace-nowrap`}>
+                          No vino
+                        </BotonConfirmar>
+                      )}
                       <button type="button" disabled={r.pendiente === "no_show"} onClick={() => onLlegar(r)} className={`${BOTON_OK} whitespace-nowrap px-5`}>
                         <Check className="h-5 w-5" aria-hidden="true" /> Ha llegado
                       </button>

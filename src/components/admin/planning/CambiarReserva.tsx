@@ -80,6 +80,8 @@ export function CambiarReserva({ r, data, acciones, onHecho, onDejar }: { r: Pla
     }
     const email = !web || !tocaCliente
       ? ""
+      : res.pendiente
+        ? " Pasa a ser un grupo grande: queda por aprobar y se avisará al cliente cuando el administrador la apruebe."
       : res.avisado
         ? " Le hemos avisado por email."
         : avisar && r.estado === "pendiente_aprobacion"
@@ -87,10 +89,10 @@ export function CambiarReserva({ r, data, acciones, onHecho, onDejar }: { r: Pla
           : avisar
             ? " OJO: no se ha podido avisar por email, llámale."
             : " No se ha avisado al cliente.";
-    const grupo = res.mesasAMano ? ` ${GRUPO_A_MANO}.` : "";
+    const grupo = res.mesasAMano && !res.pendiente ? ` ${GRUPO_A_MANO}.` : "";
     acciones.avisar(`Cambiada.${cambios.fecha ? ` Ahora es el ${fechaCorta(fecha)}.` : ""}${grupo}${email}`, {
-      tono: email.includes("OJO") || grupo ? "mal" : "bien",
-      ms: email.includes("OJO") || grupo || cambios.fecha ? 15000 : 8000,
+      tono: email.includes("OJO") || grupo || res.pendiente ? "mal" : "bien",
+      ms: email.includes("OJO") || grupo || res.pendiente || cambios.fecha ? 15000 : 8000,
       boton: cambios.fecha ? { texto: "Ver ese día", hacer: () => void acciones.irA(`/admin/planning/${fecha}?reserva=${r.id}`) } : undefined,
     });
     onHecho();

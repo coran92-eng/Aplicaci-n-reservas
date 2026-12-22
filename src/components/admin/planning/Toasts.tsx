@@ -32,10 +32,10 @@ function Toast({ a, onQuitar }: { a: Aviso; onQuitar: (id: number) => void }) {
   );
 }
 
-/** Avisos abajo, por encima de las fichas. */
-export function Toasts({ avisos, onQuitar }: { avisos: Aviso[]; onQuitar: (id: number) => void }) {
+/** Avisos abajo, por encima de las fichas (y del aviso de reserva nueva, si está). */
+export function Toasts({ avisos, onQuitar, masArriba }: { avisos: Aviso[]; onQuitar: (id: number) => void; masArriba: boolean }) {
   return (
-    <div className="fixed inset-x-0 bottom-20 z-[75] mx-auto flex w-[min(94vw,560px)] flex-col gap-2 print:hidden">
+    <div className={`fixed inset-x-0 ${masArriba ? "bottom-64" : "bottom-20"} z-[75] mx-auto flex w-[min(94vw,560px)] flex-col gap-2 print:hidden`}>
       {avisos.map((a) => (
         <Toast key={a.id} a={a} onQuitar={onQuitar} />
       ))}

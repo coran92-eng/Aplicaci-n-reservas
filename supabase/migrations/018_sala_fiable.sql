@@ -1,5 +1,9 @@
 -- Sala fiable (dic 2026): cuándo se fue cada grupo, la mesa prevista de cada reserva, y el horario
--- de cierre por día. Se puede aplicar con la app en marcha: el código funciona antes y después.
+-- de cierre por día.
+--
+-- ORDEN: publicar la rama sala-fiable → esta (018) → 019, con el bar cerrado. La app nueva funciona
+-- antes y después de esta migración. Con la app ANTERIOR en marcha, un «Se han ido» tocado después de
+-- aplicarla no apuntaría la hora de salida, y la mesa saldría ocupada al publicar.
 
 -- «Se han ido»: hasta que se toca, la mesa sigue ocupada aunque el grupo se pase de su tiempo.
 -- Hasta ahora ese botón solo acortaba la duración: las que ya la tienen puesta están terminadas.

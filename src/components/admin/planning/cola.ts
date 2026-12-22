@@ -51,10 +51,16 @@ export const quitarDeCola = (id: string, accion: AccionCola) =>
 
 const ACCION_TEXTO: Record<AccionCola, string> = { llegado: "Ha llegado", no_show: "No vino", se_han_ido: "Se han ido" };
 
+const MOTIVO: Record<string, string> = {
+  por_aprobar: "aún está por aprobar, y eso lo hace el administrador",
+  aun_no_es_hoy: "es para otro día",
+  aun_no_ha_empezado: "aún no ha llegado su hora",
+};
+
 const ejecutar = (x: EnCola) =>
   x.accion === "se_han_ido"
     ? terminarReserva({ tipo: x.tipo, id: x.id })
-    : marcarEstado({ tipo: x.tipo, id: x.id, estado: x.accion, mesas: x.mesas });
+    : marcarEstado({ tipo: x.tipo, id: x.id, estado: x.accion, mesas: x.mesas, seFueron: x.seFueron });
 
 /** La mesa ya está libre: el toque parado vuelve a la cola. */
 export const desbloquear = (id: string) => poner({ cola: actual().cola.map((x) => (x.id === id ? { ...x, ocupante: undefined } : x)) });
@@ -87,7 +93,7 @@ export function enviarCola(avisar: (texto: string) => void): Promise<void> {
       if (que === "rendirse") {
         avisar(`No se ha podido guardar «${ACCION_TEXTO[item.accion]}» de ${item.nombre}. Prueba a marcarlo otra vez.`);
       } else if (que === "descartar") {
-        avisar(`No se ha guardado «${ACCION_TEXTO[item.accion]}» de ${item.nombre}: la reserva había cambiado desde otro sitio.`);
+        avisar(`No se ha guardado «${ACCION_TEXTO[item.accion]}» de ${item.nombre}: ${MOTIVO[res?.error ?? ""] ?? "la reserva había cambiado desde otro sitio"}.`);
       }
     }
     poner({ atascada: false });

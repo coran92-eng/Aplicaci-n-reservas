@@ -47,7 +47,7 @@ export function CerrarServicio({ data, ahoraMin, acciones, onCerrar }: { data: P
               <Pendiente r={r} />
             </span>
             <button type="button" className={`${BOTON_PELIGRO} min-h-12`} onClick={() => acciones.noVino(r)}>No vino</button>
-            <button type="button" className={`${BOTON_OK} min-h-12 px-6`} onClick={() => acciones.llegado(r)}>
+            <button type="button" className={`${BOTON_OK} min-h-12 px-6`} onClick={() => acciones.vino(r, ahoraMin === null || r.finPrevisto <= ahoraMin)}>
               <Check className="h-5 w-5" aria-hidden="true" /> Vino
             </button>
           </li>

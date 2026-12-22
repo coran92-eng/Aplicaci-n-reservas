@@ -21,7 +21,7 @@ export function Llegada({
   r: PlanningReserva;
   data: PlanningData;
   ahoraMin: number;
-  /** `mesas` solo si se sientan en otra */
+  /** `mesas`: donde se sientan, siempre la que se ve en el botón (undefined: sin mesa todavía) */
   onLlegado: (mesas?: string[]) => void;
   onCerrar: () => void;
   /** Mesas en las que el servidor dice que sigue otra gente: se va directo a elegir otra */
@@ -39,10 +39,10 @@ export function Llegada({
   const solas = todasLibres.filter((o) => o.mesas.length === 1);
   const libres = r.personas <= 4 && solas.length ? solas : todasLibres;
   const sueltas = data.mesas.filter(
-    (m) => !evitar?.includes(m) && !data.reservas.some((x) => x.id !== r.id && x.opcion?.mesas.includes(m) && x.inicio <= ahoraMin && ahoraMin < x.inicio + x.duracion),
+    (m) => !evitar?.includes(m) && !data.reservas.some((x) => x.id !== r.id && !x.terminada && x.opcion?.mesas.includes(m) && x.inicio <= ahoraMin && ahoraMin < x.inicio + x.duracion),
   );
   const ocupadaAhora = prevista
-    ? data.reservas.find((x) => x.id !== r.id && x.estado === "llegado" && x.opcion?.mesas.some((m) => prevista.mesas.includes(m)) && x.inicio <= ahoraMin && ahoraMin < x.inicio + x.duracion)
+    ? data.reservas.find((x) => x.id !== r.id && x.estado === "llegado" && !x.terminada && x.opcion?.mesas.some((m) => prevista.mesas.includes(m)) && x.inicio <= ahoraMin && ahoraMin < x.inicio + x.duracion)
     : undefined;
 
   return (
@@ -53,7 +53,7 @@ export function Llegada({
         </p>
       )}
       {prevista && (
-        <button type="button" onClick={() => onLlegado(grupo ? grupo.mesas : undefined)} className={`${BOTON_OK} min-h-20 w-full text-2xl`}>
+        <button type="button" onClick={() => onLlegado(prevista.mesas)} className={`${BOTON_OK} min-h-20 w-full text-2xl`}>
           {prevista.nombre} <Check className="h-7 w-7" aria-hidden="true" />
         </button>
       )}

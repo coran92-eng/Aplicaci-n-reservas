@@ -1,7 +1,7 @@
 "use client";
 
 // «¿Dónde siento a…?»: para quien entra por la puerta (se sienta tocando la mesa) o para apuntar rápido.
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Armchair, Check, Clock, Undo2 } from "lucide-react";
 import { apuntarReservaRapida, buscarDondeSentar, deshacerApunte, nombrarApunte, sentarSinReserva, terminarReserva, type SitioLibre } from "@/actions/motor";
 import type { PlanningData } from "@/components/admin/PlanningBoard";
@@ -24,7 +24,7 @@ type Busqueda = { hora: string; sitios: SitioLibre[]; personas: number; ahora: b
 /** Lo último que se ha hecho desde «¿Dónde siento a…?», para ponerle nombre o deshacerlo. */
 type Apunte = { tipo: "app" | "externa"; id: string; texto: string; sentados: boolean; conNombre: boolean };
 
-export function DondeSentar({ data, esHoy }: { data: PlanningData; esHoy: boolean }) {
+export function DondeSentar({ data, esHoy, abierto }: { data: PlanningData; esHoy: boolean; abierto: boolean }) {
   const refrescar = useRefrescar();
   const [personas, setPersonas] = useState(2);
   const [hora, setHora] = useState("20:00"); // solo para otros días; hoy se busca «ahora» o a la hora elegida
@@ -36,6 +36,11 @@ export function DondeSentar({ data, esHoy }: { data: PlanningData; esHoy: boolea
   const [nombre, setNombre] = useState("");
   const [telefono, setTelefono] = useState("");
   const [ocupada, setOcupada] = useState<{ ocupante: Ocupante; sitio: SitioLibre } | null>(null);
+
+  // Al volver a abrirla, lo que se buscó para «ahora» ya no vale: se vuelve a tocar cuántos son
+  useEffect(() => {
+    if (abierto) setRes((r) => (r?.ahora ? null : r));
+  }, [abierto]);
 
   async function buscar(p: number, h: string | null) {
     setOcupado("Buscando…");

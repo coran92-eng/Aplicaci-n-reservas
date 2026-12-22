@@ -31,6 +31,9 @@ const MENSAJES: Record<string, string> = {
   mesa_desconocida: "Esa mesa no existe.",
   estado_cambiado: "Esa reserva ya había cambiado desde otro sitio. La recargo.",
   no_es_hoy: "Eso solo se puede hacer con las reservas de hoy.",
+  por_aprobar: "Aún está por aprobar: eso lo hace el administrador.",
+  aun_no_es_hoy: "Esa reserva es para otro día.",
+  aun_no_ha_empezado: "Aún no ha llegado su hora.",
   falta_migracion_018: "Esto funcionará cuando se active la actualización de la base de datos.",
 };
 
@@ -136,18 +139,34 @@ export function useAcciones() {
       await enviar(); // que termine lo que se esté enviando
       if (enCola(quien.id, accion)) {
         quitarDeCola(quien.id, accion);
-        return;
+        return true;
       }
       marcarPropia(quien.id);
       if (accion === "se_han_ido") await hacer(() => devolverMesa({ tipo: quien.tipo, id: quien.id }));
+      else if (accion === "llegado") return hacer(() => marcarEstado({ tipo: quien.tipo, id: quien.id, estado: "confirmada" }));
       else await recuperar(quien);
+      return true;
     },
     [enviar, hacer, recuperar],
   );
 
+  const [choque, setChoque] = useState<{ r: Quien; mesas: string[]; ocupante: Ocupante } | null>(null);
+  const fijar = useCallback(
+    (r: Quien, mesas: string[] | null) =>
+      hacer(
+        () => fijarMesas({ tipo: r.tipo, id: r.id, mesas }),
+        (res) => {
+          if (res.error !== "mesa_ocupada" || !res.ocupante || !mesas) return false;
+          setChoque({ r, mesas, ocupante: res.ocupante });
+          return true;
+        },
+      ),
+    [hacer],
+  );
+
   const tocar = useCallback(
-    (r: Quien, accion: AccionCola, mesas?: string[]) => {
-      apuntarEnCola({ id: r.id, tipo: r.tipo, nombre: r.nombre, accion, mesas });
+    (r: Quien, accion: AccionCola, extra: { mesas?: string[]; seFueron?: boolean } = {}) => {
+      apuntarEnCola({ id: r.id, tipo: r.tipo, nombre: r.nombre, accion, ...extra });
       void enviar();
     },
     [enviar],
@@ -164,7 +183,12 @@ export function useAcciones() {
     enviar,
 
     /** «Ha llegado» (con `mesas` si se sientan en otra distinta de la que tenían) */
-    llegado: (r: Quien, mesas?: string[]) => tocar(r, "llegado", mesas),
+    llegado: (r: Quien, mesas?: string[]) => {
+      tocar(r, "llegado", { mesas });
+      avisar(`${r.nombre}: ha llegado.`, { tono: "bien", boton: { texto: "Deshacer", hacer: () => void deshacer(r, "llegado") } });
+    },
+    /** Al cerrar el servicio: vinieron; si su hora ya pasó, además ya se han ido */
+    vino: (r: Quien, seFueron: boolean) => tocar(r, "llegado", { seFueron }),
     noVino: (r: Quien) => {
       marcarPropia(r.id);
       tocar(r, "no_show");
@@ -185,9 +209,12 @@ export function useAcciones() {
       if (ok) avisar(`${r.nombre}: ${minutos} min más.`, { tono: "bien" });
       return ok;
     },
-    fijar: (r: Quien, mesas: string[] | null) => hacer(() => fijarMesas({ tipo: r.tipo, id: r.id, mesas })),
-    /** «No ha llegado aún»: vuelve a estar esperada */
-    esperada: (r: Quien) => hacer(() => marcarEstado({ tipo: r.tipo, id: r.id, estado: "confirmada" })),
+    fijar,
+    /** Se quiso pasar a alguien ya sentado a una mesa donde siguen otros */
+    choque,
+    dejarChoque: () => setChoque(null),
+    /** «No ha llegado aún»: vuelve a estar esperada (o, si aún no había salido del iPad, se olvida el toque) */
+    esperada: (r: Quien) => deshacer(r, "llegado"),
   };
 }
 

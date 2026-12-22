@@ -853,6 +853,14 @@ export async function modificarReserva(
   // La han cancelado o cambiado mientras tanto
   if (n === 0) return { ok: false, error: "cannot_modify" };
 
+  // Otro cliente puede haber cogido la última mesa en ese mismo momento: si ya no cabe, vuelve a su hora de antes
+  if ((await cabeReserva(updates.fecha, horaHHMM, reserva.personas, reserva.id)) === false) {
+    const antes: Record<string, unknown> = {};
+    for (const c of Object.keys(cambios)) antes[c] = (reserva as Record<string, unknown>)[c];
+    await guardarFila("reservas", reserva.id, antes, { token: newToken });
+    return { ok: false, error: "franja_bloqueada" };
+  }
+
   // Email al cliente con los datos nuevos y aviso al bar (se esperan: en Vercel lo pendiente puede perderse)
   let emailSent = true;
   await Promise.allSettled([

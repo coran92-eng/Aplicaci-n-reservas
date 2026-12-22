@@ -6,7 +6,7 @@ import Link from "next/link";
 import { Check, Pencil, Phone, Trash2 } from "lucide-react";
 import { guardarDetalles } from "@/actions/motor";
 import type { PlanningData, PlanningReserva } from "@/components/admin/PlanningBoard";
-import { avisosDe, horaSalida, minutosTarde, sinAvisosSistema, type AvisoTurno } from "@/lib/sala";
+import { avisosDe, horaSalida, minutosTarde, notasEditables, sinAvisosSistema, type AvisoTurno } from "@/lib/sala";
 import { hhmm } from "@/lib/motor";
 import { BotonConfirmar, ChipsAvisos, FUENTE, etiquetaMesa, notasDe } from "./comun";
 import { BotonesMesa, LineaFicha, Pendiente, TextoTurno, Ventana } from "./piezas";
@@ -50,8 +50,10 @@ export function Ficha({
         x.inicio < fin &&
         r.inicio < x.inicio + x.duracion,
     );
-  const opciones = data.opciones
-    .filter((o) => o.max >= r.personas)
+  // Sin mesas de más: si caben en la 2, no se ofrece la 2+3 (para juntar otras está «a mano», abajo)
+  const caben = data.opciones.filter((o) => o.max >= r.personas);
+  const opciones = caben
+    .filter((o) => o.id === r.opcion?.id || !caben.some((x) => x.mesas.length < o.mesas.length && x.mesas.every((m) => o.mesas.includes(m))))
     .map((o) => ({ ...o, ocupa: quienOcupa(o.mesas) }))
     .sort((a, b) => Number(Boolean(a.ocupa)) - Number(Boolean(b.ocupa)) || a.max - b.max || a.mesas.length - b.mesas.length);
   const libres = opciones.filter((o) => !o.ocupa);
@@ -61,13 +63,14 @@ export function Ficha({
   const [menu, setMenu] = useState(r.menu ?? "");
   const [pago, setPago] = useState<PlanningReserva["pago"]>(r.pago);
   const [senal, setSenal] = useState(r.senal !== null ? String(r.senal) : "");
-  const [notasEd, setNotasEd] = useState((r.tipo === "app" ? r.notasInternas : r.notas) ?? "");
+  const [notasEd, setNotasEd] = useState(r.tipo === "app" ? notasEditables(r.notasInternas) : (r.notas ?? ""));
   const alternar = (m: string) => setManual((v) => (v.includes(m) ? v.filter((x) => x !== m) : [...v, m]));
   const av = avisosDe([r.notas, sinAvisosSistema(r.notasInternas), r.menu]);
   const tarde = minutosTarde(r.estado, r.inicio, ahoraMin);
   const esHoyR = ahoraMin !== null;
   const enCurso = esHoyR && ahoraMin >= r.inicio && ahoraMin < r.inicio + r.duracion;
   const sentados = r.estado === "llegado";
+  const futura = data.fecha > data.hoy; // de otro día que aún no ha llegado: ni «Ha llegado» ni «No vino»
   const sobre = sentados ? r.sobre : 0;
   const tono = tarde > 0 || sobre > 0 ? "border-tarde-borde bg-tarde-fondo" : sentados ? "border-sentado-borde bg-sentado-fondo" : "border-llega-borde bg-llega-fondo";
   const pastilla = tarde > 0 || sobre > 0 ? "bg-tarde-fuerte" : sentados ? "bg-sentado-fuerte" : "bg-llega-fuerte";
@@ -99,7 +102,7 @@ export function Ficha({
       {sentados && <TextoTurno aviso={turno} />}
 
       <div className="mt-4 flex flex-wrap gap-2">
-        {r.fuente !== "walkin" && !sentados && (
+        {r.fuente !== "walkin" && !sentados && !futura && (
           <button type="button" className={`${BOTON_OK} min-h-12 px-6 text-lg`} disabled={r.pendiente === "no_show"} onClick={() => onLlegar(r)}>
             <Check className="h-5 w-5" aria-hidden="true" /> Ha llegado
           </button>
@@ -117,7 +120,7 @@ export function Ficha({
         {sentados && r.fuente !== "walkin" && (
           <button type="button" className={BTN} disabled={acciones.ocupado} onClick={() => void acciones.esperada(r).then((ok) => ok && onCerrar())}>No ha llegado aún</button>
         )}
-        {r.fuente !== "walkin" && !sentados && (
+        {r.fuente !== "walkin" && !sentados && !futura && r.estado !== "pendiente_aprobacion" && (
           <BotonConfirmar
             className={BOTON_PELIGRO}
             disabled={r.pendiente === "no_show"}

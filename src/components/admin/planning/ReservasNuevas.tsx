@@ -133,16 +133,21 @@ function usePantallaEncendida() {
   }, []);
 }
 
-/** El aviso grande. */
+/** El aviso grande. Abajo, para no tapar nunca el día, el buscador ni las pestañas hasta que se toque «Visto». */
 export function AvisoNuevas({ sinVer, fecha, onVisto, onAbrir }: { sinVer: SinVer[]; fecha: string; onVisto: () => void; onAbrir: (fecha: string, id: string) => void }) {
   if (!sinVer.length) return null;
   return (
-    <div className="fixed left-1/2 top-16 z-[72] w-[min(94vw,620px)] -translate-x-1/2 rounded-3xl border-4 border-white bg-fuchsia-700 p-4 text-white shadow-2xl print:hidden" role="alert" data-nuevas>
-      <p className="flex items-center gap-3 text-2xl font-bold">
-        <Bell className="h-8 w-8 motion-safe:animate-bounce" aria-hidden="true" />
-        {sinVer.length === 1 ? "Reserva nueva" : `${sinVer.length} reservas nuevas`}
-      </p>
-      <ul className="mt-2 max-h-48 space-y-1 overflow-y-auto">
+    <div className="fixed bottom-3 left-1/2 z-[72] w-[min(94vw,620px)] -translate-x-1/2 rounded-3xl border-4 border-white bg-fuchsia-700 p-3 text-white shadow-2xl print:hidden" role="alert" data-nuevas>
+      <div className="flex items-center gap-3">
+        <p className="flex min-w-0 flex-1 items-center gap-3 text-2xl font-bold">
+          <Bell className="h-8 w-8 shrink-0 motion-safe:animate-bounce" aria-hidden="true" />
+          {sinVer.length === 1 ? "Reserva nueva" : `${sinVer.length} reservas nuevas`}
+        </p>
+        <button type="button" onClick={onVisto} className="min-h-14 shrink-0 rounded-2xl bg-white px-8 text-2xl font-bold text-fuchsia-800">
+          Visto
+        </button>
+      </div>
+      <ul className="mt-2 max-h-36 space-y-1 overflow-y-auto">
         {sinVer.map((x) => (
           <li key={x.id}>
             <button type="button" onClick={() => onAbrir(x.fecha, x.id)} className="min-h-11 w-full rounded-xl bg-white/15 px-3 text-left text-lg font-bold">
@@ -152,9 +157,6 @@ export function AvisoNuevas({ sinVer, fecha, onVisto, onAbrir }: { sinVer: SinVe
           </li>
         ))}
       </ul>
-      <button type="button" onClick={onVisto} className="mt-3 min-h-16 w-full rounded-2xl bg-white text-2xl font-bold text-fuchsia-800">
-        Visto
-      </button>
     </div>
   );
 }

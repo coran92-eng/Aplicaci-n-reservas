@@ -22,6 +22,7 @@ import { coincideBusqueda, partirNombre } from "@/lib/sala";
 import { franjasReservables, leerCierres } from "@/lib/horario";
 import { guardarPrivado, leerPrivado } from "@/lib/sala-pin";
 import { sendCancellationEmail, sendConfirmationEmail } from "@/lib/emails";
+import { sendPushToAll } from "@/lib/push";
 import {
   asignar,
   cabe,
@@ -67,19 +68,26 @@ const SIN_SALIDA = { duracion_min: null };
 const SIN_SALIDA_018 = { salida_at: null };
 const enPie = (tipo: TipoReserva) => (tipo === "app" ? EN_PIE : ["confirmada", "llegado"]);
 
-/** Fija a mano las mesas de una reserva (null = que la coloque el motor). */
+/**
+ * Fija a mano las mesas de una reserva (null = que la coloque el motor). A quien ya está sentado no se le
+ * puede pasar a una mesa donde siguen otros: se dice quién, en vez de mover a nadie en el dibujo.
+ */
 export async function fijarMesas(input: {
   tipo: "app" | "externa";
   id: string;
   mesas: string[] | null;
-}): Promise<{ ok: boolean; error?: string }> {
+}): Promise<{ ok: boolean; error?: string; ocupante?: Ocupante }> {
   await requireSala();
+  if (!UUID_RE.test(input.id)) return { ok: false, error: "datos" };
   const mesas = input.mesas && input.mesas.length ? input.mesas : null;
   if (mesas && !mesas.every((m) => MESAS_VALIDAS.has(m))) return { ok: false, error: "mesa_desconocida" };
-  const sc = createServiceClient();
-  const tabla = input.tipo === "app" ? "reservas" : "reservas_externas";
-  const { error } = await sc.from(tabla).update({ mesas_fijadas: mesas }).eq("id", input.id);
-  if (error) return { ok: false, error: error.message };
+  if (mesas) {
+    const fila = await leerFila(input.tipo, input.id);
+    const ocupante = fila?.estado === "llegado" ? await quienSigueEn(fila.fecha, mesas, input.id) : null;
+    if (ocupante) return { ok: false, error: "mesa_ocupada", ocupante };
+  }
+  const { error } = await guardarFila(tablaDe(input.tipo), input.id, { mesas_fijadas: mesas });
+  if (error) return { ok: false, error };
   refrescar();
   return { ok: true };
 }
@@ -147,6 +155,8 @@ export async function crearReservaExterna(input: {
   return { ok: true, mesasAMano: sitio.mesasAMano };
 }
 
+const esAviso = (linea: string) => /^\[EMAIL_[A-Z]+\]/.test(linea.trim());
+
 /** Menú, pago y notas de una reserva (de la web o externa), desde el planning. */
 export async function guardarDetalles(input: {
   tipo: "app" | "externa";
@@ -168,10 +178,12 @@ export async function guardarDetalles(input: {
   if (input.tipo === "app") {
     // Los avisos del sistema ([EMAIL_PENDIENTE]…) no se ven al editar: se conservan
     const { data } = await sc.from("reservas").select("notas_internas").eq("id", input.id).maybeSingle();
+    // …y si vienen pegados a las notas (la ficha se abrió con ellos), no se copian otra vez
     const avisos = ((data as { notas_internas: string | null } | null)?.notas_internas ?? "")
       .split("\n")
-      .filter((l) => /^\[EMAIL_[A-Z]+\]/.test(l.trim()));
-    cambios.notas_internas = [limpiaTexto(input.notas, 1000), ...avisos].filter(Boolean).join("\n") || null;
+      .filter(esAviso);
+    const notas = input.notas.split("\n").filter((l) => !esAviso(l)).join("\n");
+    cambios.notas_internas = [limpiaTexto(notas, 1000), ...avisos].filter(Boolean).join("\n") || null;
   }
   else cambios.notas = limpiaTexto(input.notas, 500);
   const tabla = input.tipo === "app" ? "reservas" : "reservas_externas";
@@ -185,12 +197,14 @@ export async function guardarDetalles(input: {
  * Ha llegado / No vino / vuelve a esperada, para reservas de la web y de fuera (vista Ahora y planning).
  * Al llegar se puede decir en qué mesas se sientan de verdad; si no, se quedan en la que tenían. Si en
  * esa mesa sigue gente a la que nadie ha marcado «Se han ido», no se guarda nada y se dice quién.
+ * `seFueron`: vinieron y ya no están (se marca al cerrar el servicio): cuentan como visita sin ocupar mesa.
  */
 export async function marcarEstado(input: {
   tipo: TipoReserva;
   id: string;
   estado: "confirmada" | "llegado" | "no_show";
   mesas?: string[];
+  seFueron?: boolean;
 }): Promise<{ ok: boolean; error?: string; ocupante?: Ocupante }> {
   await requireSala();
   if (!UUID_RE.test(input.id) || !["confirmada", "llegado", "no_show"].includes(input.estado)) {
@@ -198,31 +212,46 @@ export async function marcarEstado(input: {
   }
   const mesas = input.estado === "llegado" && input.mesas?.length ? input.mesas : null;
   if (mesas && !mesas.every((m) => MESAS_VALIDAS.has(m))) return { ok: false, error: "mesa_desconocida" };
-  if (input.estado === "llegado") {
-    const fila = await leerFila(input.tipo, input.id);
-    const ocupante = fila && (await quienSigueEn(fila.fecha, mesas, input.id));
-    if (ocupante) return { ok: false, error: "mesa_ocupada", ocupante };
-  }
+  const tabla = tablaDe(input.tipo);
+  const fila = await leerFila(input.tipo, input.id);
+  if (!fila) return { ok: false, error: "no_existe" };
+  // Una solicitud pendiente la aprueba o la rechaza el administrador, que es cuando se avisa al cliente
+  if (fila.estado === "pendiente_aprobacion" && input.estado !== "llegado") return { ok: false, error: "por_aprobar" };
+
   const cambios: Record<string, unknown> = { estado: input.estado };
-  if (mesas) cambios.mesas_fijadas = mesas;
-  // Al volver a «esperada» se olvida lo que se hubiera apuntado de su salida. Una solicitud pendiente no
-  // se puede dar por buena así: la aprueba el administrador, que es cuando se avisa al cliente.
-  const vuelve = input.estado === "confirmada";
-  const r = await guardarFila(tablaDe(input.tipo), input.id, vuelve ? { ...cambios, ...SIN_SALIDA } : cambios, {
-    estados: vuelve ? ["confirmada", "llegado"] : enPie(input.tipo),
-    con018: vuelve ? SIN_SALIDA_018 : {},
-  });
+  let con018: Record<string, unknown> = {};
+  if (input.estado === "llegado") {
+    if (fila.fecha > fechaServicioBarcelona()) return { ok: false, error: "aun_no_es_hoy" };
+    if (input.seFueron) {
+      if (fila.estado !== "llegado") await fijarMesaAlLlegar(tabla, input.id);
+      const cfg = await leerConfigMotor(createServiceClient());
+      cambios.duracion_min = duracionPorHora(fila.hora.slice(0, 5), cfg.duraciones);
+      con018 = { salida_at: new Date().toISOString() };
+    } else {
+      const ocupante = await quienSigueEn(fila.fecha, mesas, input.id);
+      if (ocupante) return { ok: false, error: "mesa_ocupada", ocupante };
+      if (mesas) cambios.mesas_fijadas = mesas;
+    }
+  } else if (input.estado === "confirmada") {
+    // Al volver a «esperada» se olvida lo que se hubiera apuntado de su salida
+    Object.assign(cambios, SIN_SALIDA);
+    con018 = SIN_SALIDA_018;
+  }
+  // Un «No vino» que llega tarde (sin wifi) no levanta a quien ya se ha sentado
+  const desde = input.estado === "llegado" ? enPie(input.tipo) : input.estado === "no_show" ? ["confirmada", "no_show"] : ["confirmada", "llegado"];
+  const r = await guardarFila(tabla, input.id, cambios, { estados: desde, con018 });
   if (r.error) return { ok: false, error: r.error };
   if (r.n === 0) return { ok: false, error: "estado_cambiado" };
-  if (input.estado === "llegado" && !mesas) await fijarMesaAlLlegar(tablaDe(input.tipo), input.id);
+  if (input.estado === "llegado" && !mesas && !input.seFueron) await fijarMesaAlLlegar(tabla, input.id);
   refrescar();
   return { ok: true };
 }
 
 /**
  * Deshace un «No vino» o una cancelación: la reserva vuelve a estar en pie, a su hora. Si entretanto se
- * ha dado su mesa, avisa con horas cercanas; con `forzar` vuelve igual. Un grupo grande de la web vuelve
- * como solicitud pendiente (`pendiente`): darlo por bueno es cosa del administrador.
+ * ha dado su mesa, avisa con horas cercanas; con `forzar` vuelve igual. Un grupo grande de la web que
+ * estaba cancelado vuelve como solicitud pendiente (`pendiente`): darlo por bueno es cosa del
+ * administrador. Si era un «No vino», ya estaba aprobado.
  */
 export async function recuperarReserva(input: {
   tipo: TipoReserva;
@@ -239,7 +268,7 @@ export async function recuperarReserva(input: {
   if (!sitio.cabe && !input.forzar && fila.fecha >= fechaServicioBarcelona()) {
     return { ok: false, error: "no_cabe", alternativas: sitio.alternativas };
   }
-  const pendiente = input.tipo === "app" && emailReal(fila.email) && sitio.grande;
+  const pendiente = input.tipo === "app" && fila.estado === "cancelada" && emailReal(fila.email) && sitio.grande;
   const cambios: Record<string, unknown> = { estado: pendiente ? "pendiente_aprobacion" : "confirmada", ...SIN_SALIDA };
   if (!sitio.conserva) cambios.mesas_fijadas = null;
   const r = await guardarFila(tablaDe(input.tipo), input.id, cambios, { estados: CERRADA, con018: SIN_SALIDA_018 });
@@ -277,6 +306,8 @@ interface Sitio {
   alternativas: string[];
   /** Grupo grande: el motor no lo coloca */
   grande: boolean;
+  /** Ya era un grupo grande con las personas de `antes` */
+  eraGrande: boolean;
   /** Le sirven las mesas que ya tenía puestas a mano */
   conserva: boolean;
   /** Queda sin mesa hasta que se le pongan a mano (grupo grande) */
@@ -285,11 +316,18 @@ interface Sitio {
 
 /**
  * ¿Hay mesa para ese grupo a esa hora? `mesas`: las que ya tiene puestas a mano; si le siguen sirviendo,
- * se queda en ellas. Los grupos grandes no los coloca el motor: van a mano.
+ * se queda en ellas (aunque vayan justos: las puso el bar; solo si son más que `antes` se mira que quepan).
+ * Los grupos grandes no los coloca el motor: van a mano.
  */
-async function haySitio(fecha: string, hora: string, personas: number, opts: { excluirId?: string; mesas?: string[] | null } = {}): Promise<Sitio> {
+async function haySitio(
+  fecha: string,
+  hora: string,
+  personas: number,
+  opts: { excluirId?: string; mesas?: string[] | null; antes?: number } = {},
+): Promise<Sitio> {
   const dia = await cargarDia(fecha, { excluirId: opts.excluirId });
   const grande = esGrupoGrande(personas, dia.cfg);
+  const eraGrande = opts.antes !== undefined && esGrupoGrande(opts.antes, dia.cfg);
   const base = asignar(dia.reservas, dia.opciones);
   const inicio = minutos(hora);
   const nueva = { id: "__nueva__", inicio, duracion: duracionPorHora(hora, dia.cfg.duraciones), personas };
@@ -297,21 +335,22 @@ async function haySitio(fecha: string, hora: string, personas: number, opts: { e
     const con = asignar([...dia.reservas, { ...nueva, fijada: opts.mesas }], dia.opciones);
     const op = con.asignacion.get(nueva.id);
     const enLasSuyas = op && op.mesas.length === opts.mesas.length && op.mesas.every((m) => opts.mesas!.includes(m));
-    if (enLasSuyas && op.max >= personas && con.sinSitio.length <= base.sinSitio.length) {
-      return { cabe: true, alternativas: [], grande, conserva: true, mesasAMano: false };
+    if (enLasSuyas && (grande || personas <= (opts.antes ?? personas) || op.max >= personas) && con.sinSitio.length <= base.sinSitio.length) {
+      return { cabe: true, alternativas: [], grande, eraGrande, conserva: true, mesasAMano: false };
     }
-    if (grande) return { cabe: false, alternativas: [], grande, conserva: false, mesasAMano: true };
+    if (grande) return { cabe: false, alternativas: [], grande, eraGrande, conserva: false, mesasAMano: true };
   }
-  if (grande) return { cabe: true, alternativas: [], grande, conserva: false, mesasAMano: true };
+  if (grande) return { cabe: true, alternativas: [], grande, eraGrande, conserva: false, mesasAMano: true };
   const si = cabe(dia.reservas, nueva, dia.opciones, base);
-  return { cabe: si, alternativas: si ? [] : horasCercanasConMesa(dia, personas, inicio, false, base), grande, conserva: false, mesasAMano: false };
+  return { cabe: si, alternativas: si ? [] : horasCercanasConMesa(dia, personas, inicio, false, base), grande, eraGrande, conserva: false, mesasAMano: false };
 }
 
 /**
  * Cambia día, hora, personas, nombre o teléfono de una reserva, venga de donde venga. Si no hay mesa
  * a la hora nueva, avisa con horas cercanas; con `forzar` se guarda igual (el bar manda).
  * Si las mesas que tenía puestas a mano le siguen sirviendo ese día, las conserva; un grupo grande que
- * se queda sin ellas lo dice con `mesasAMano`.
+ * se queda sin ellas lo dice con `mesasAMano`. Si un camarero hace que una reserva de la web pase a ser
+ * de grupo grande, queda pendiente de que la apruebe el administrador (`pendiente`).
  * `avisar`: manda al cliente el email con los datos nuevos (solo reservas de la web).
  */
 export async function cambiarReserva(input: {
@@ -324,8 +363,8 @@ export async function cambiarReserva(input: {
   telefono?: string;
   forzar?: boolean;
   avisar?: boolean;
-}): Promise<{ ok: true; avisado: boolean; mesasAMano?: boolean } | { ok: false; error: string; alternativas?: string[] }> {
-  await requireSala();
+}): Promise<{ ok: true; avisado: boolean; mesasAMano?: boolean; pendiente?: boolean } | { ok: false; error: string; alternativas?: string[] }> {
+  const rol = await requireSala();
   if (
     !UUID_RE.test(input.id) ||
     (input.fecha !== undefined && !FECHA_RE.test(input.fecha)) ||
@@ -350,7 +389,11 @@ export async function cambiarReserva(input: {
   // si no, se la vuelve a dar el motor.
   const recolocar = (cambiaCuando || cambiaGrupo) && fila.estado !== "llegado";
   const sitio = recolocar
-    ? await haySitio(fecha, hora, personas, { excluirId: fila.id, mesas: fecha === fila.fecha ? fila.mesas_fijadas : null })
+    ? await haySitio(fecha, hora, personas, {
+        excluirId: fila.id,
+        mesas: fecha === fila.fecha ? fila.mesas_fijadas : null,
+        antes: fila.personas,
+      })
     : null;
   if (sitio && !sitio.cabe && !input.forzar) return { ok: false, error: "no_cabe", alternativas: sitio.alternativas };
 
@@ -358,6 +401,10 @@ export async function cambiarReserva(input: {
   const con018: Record<string, unknown> = {};
   if (cambiaCuando) Object.assign(cambios, { fecha, hora: hora + ":00", duracion_min: null });
   if (cambiaGrupo) cambios.personas = personas;
+  // Pasa a ser un grupo grande: eso lo aprueba el administrador, igual que cuando se pide por la web
+  const pendiente =
+    rol !== "admin" && input.tipo === "app" && fila.estado === "confirmada" && emailReal(fila.email) && Boolean(sitio?.grande) && !sitio!.eraGrande;
+  if (pendiente) cambios.estado = "pendiente_aprobacion";
   if (sitio) {
     if (!sitio.conserva) cambios.mesas_fijadas = null;
     con018.mesas_previstas = null;
@@ -375,7 +422,12 @@ export async function cambiarReserva(input: {
 
   // A una solicitud pendiente no se le manda el email de cambio: dice «confirmada», y aún no lo está
   const avisar =
-    Boolean(input.avisar) && input.tipo === "app" && (cambiaCuando || cambiaGrupo) && fila.estado !== "pendiente_aprobacion" && emailReal(fila.email);
+    Boolean(input.avisar) &&
+    input.tipo === "app" &&
+    (cambiaCuando || cambiaGrupo) &&
+    fila.estado !== "pendiente_aprobacion" &&
+    !pendiente &&
+    emailReal(fila.email);
   let token = fila.cancel_token ?? "";
   if (input.tipo === "app" && cambiaCuando) {
     const [y, m, d] = fecha.split("-").map(Number);
@@ -418,8 +470,15 @@ export async function cambiarReserva(input: {
       await anotarEmail(fila.id, false, "No le llegó el email con el cambio");
     }
   }
+  if (pendiente) {
+    await sendPushToAll({
+      title: "Grupo grande por aprobar",
+      body: `${fila.nombre} ${fila.apellido ?? ""}`.trim() + ` · ahora son ${personas} pers. · ${fecha.split("-").reverse().slice(0, 2).join("/")} ${hora}`,
+      url: "/admin/pendientes",
+    }).catch((err) => console.error("[PUSH] No se pudo avisar del grupo:", err instanceof Error ? err.message : err));
+  }
   refrescar();
-  return { ok: true, avisado, mesasAMano: sitio?.mesasAMano };
+  return { ok: true, avisado, mesasAMano: sitio?.mesasAMano, pendiente };
 }
 
 /** Cancela una reserva desde el planning (el cliente ha llamado). `avisar`: le manda el email de cancelación. */
@@ -555,7 +614,8 @@ export async function terminarReserva(input: { tipo: TipoReserva; id: string }):
   const d = await duracionesDeHoy(tabla, input.id);
   if ("error" in d) return { ok: false, error: d.error };
   const transcurrido = minutosServicioAhora() - d.inicio;
-  if (transcurrido < 0) return { ok: false, error: "aun_no_ha_empezado" };
+  // Quien llegó antes de su hora también se puede ir antes de ella
+  if (transcurrido < 0 && d.fila.estado !== "llegado") return { ok: false, error: "aun_no_ha_empezado" };
   // Antes de acortar: que se quede en la mesa donde estaba (con menos tiempo, el motor podría
   // pintarla en otra que ahora le cuadre mejor).
   if (d.fila.estado === "confirmada" || d.fila.estado === "llegado") await fijarMesaAlLlegar(tabla, input.id);
@@ -704,6 +764,8 @@ export async function sentarSinReserva(input: {
     return { ok: false, error: "datos" };
   }
   if (!input.mesas.length || !input.mesas.every((m) => MESAS_VALIDAS.has(m))) return { ok: false, error: "mesa_desconocida" };
+  // Hoy se sientan ahora: la hora de la pantalla puede ser de una búsqueda de hace un rato
+  const hora = input.fecha === fechaServicioBarcelona() ? hhmm(Math.floor(minutosServicioAhora() / 5) * 5) : input.hora;
   const ocupante = await quienSigueEn(input.fecha, input.mesas);
   if (ocupante) return { ok: false, error: "mesa_ocupada", ocupante };
   const sc = createServiceClient();
@@ -720,7 +782,7 @@ export async function sentarSinReserva(input: {
     // Dirección interna inventada: así se reconocen los «sin reserva» (y nunca se les escribe)
     email: `walkin-${id}@internal.local`,
     fecha: input.fecha,
-    hora: input.hora + ":00",
+    hora: hora + ":00",
     personas: input.personas,
     estado: "llegado" as const,
     idioma: "es" as const,

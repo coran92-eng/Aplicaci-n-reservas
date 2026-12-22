@@ -359,7 +359,7 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
   const llegar = (r: PlanningReserva) => {
     cerrarFicha();
     setEvitar(undefined);
-    if (!esHoy || (r.fijada && r.opcion)) acciones.llegado(r);
+    if (!esHoy || (r.fijada && r.opcion)) acciones.llegado(r, r.opcion?.mesas);
     else setLlegadaId(r.id);
   };
   const llegada = llegadaId ? todas.find((r) => r.id === llegadaId && r.estado !== "llegado") : undefined;
@@ -771,7 +771,7 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
       {/* Ventanas */}
       {donde && (
         <Ventana titulo={esHoy ? "¿Dónde siento a…?" : "¿Hay mesa?"} onCerrar={() => setDonde("cerrado")} oculta={donde === "cerrado"} ancho="sm:max-w-2xl" fija>
-          <DondeSentar data={data} esHoy={esHoy} />
+          <DondeSentar data={data} esHoy={esHoy} abierto={donde === "abierto"} />
         </Ventana>
       )}
       {alta && (
@@ -867,6 +867,20 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
           onCerrar={() => setOcupadaAlSentar(null)}
         />
       )}
+      {acciones.choque && (
+        <MesaOcupada
+          ocupante={acciones.choque.ocupante}
+          disabled={acciones.ocupado}
+          onSeHanIdo={async () => {
+            const { r, mesas, ocupante } = acciones.choque!;
+            if (!(await liberar(ocupante))) return;
+            acciones.dejarChoque();
+            if (await acciones.fijar(r, mesas)) cerrarFicha();
+          }}
+          onOtra={acciones.dejarChoque}
+          onCerrar={acciones.dejarChoque}
+        />
+      )}
       {acciones.sinHueco && (
         <Ventana titulo={`Recuperar a ${acciones.sinHueco.r.nombre}`} onCerrar={acciones.dejarSinRecuperar} fija>
           <NoCabe
@@ -885,7 +899,7 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
           Toca la pantalla para activar el sonido
         </p>
       )}
-      <Toasts avisos={acciones.avisos} onQuitar={acciones.quitarAviso} />
+      <Toasts avisos={acciones.avisos} onQuitar={acciones.quitarAviso} masArriba={nuevasSonando.sinVer.length > 0} />
     </div>
   );
 }

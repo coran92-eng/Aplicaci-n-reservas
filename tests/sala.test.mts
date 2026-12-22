@@ -13,6 +13,7 @@ import {
   encolar,
   horaSalida,
   mesasLibresAhora,
+  notasEditables,
   ponerAlDia,
   reservasNuevas,
   resumenDia,
@@ -157,6 +158,8 @@ test("al reenviar: hecho, descartar si había cambiado, esperar si no hay respue
   assert.equal(trasEnviar({ ok: true }), "hecho");
   assert.equal(trasEnviar({ ok: false, error: "estado_cambiado" }), "descartar");
   assert.equal(trasEnviar({ ok: false, error: "no_es_hoy" }), "descartar");
+  assert.equal(trasEnviar({ ok: false, error: "por_aprobar" }), "descartar");
+  assert.equal(trasEnviar({ ok: false, error: "aun_no_es_hoy" }), "descartar");
   assert.equal(trasEnviar({ ok: false, error: "fetch failed" }), "esperar"); // fallo del servidor: se reintenta
   assert.equal(trasEnviar(null), "esperar");
 });
@@ -208,6 +211,26 @@ test("«Otra mesa»: las libres ahora, primero las que no esperan a nadie", () =
   const luego = res({ id: "b", inicio: 21 * 60 + 45, hora: "21:45", opcion: { id: "2", nombre: "Mesa 2", mesas: ["2"] } });
   const libres = mesasLibresAhora(opciones, [sentados, luego, res({ id: "yo", inicio: 21 * 60 })], 21 * 60, { id: "yo", personas: 4, duracion: 120 });
   assert.deepEqual(libres.map((o) => [o.id, o.llega]), [["4", null], ["2", "21:45"]]);
+  // Los que ya se han ido no ocupan, aunque el toque siga en la cola o se fueran antes de su hora
+  const idos = [{ ...sentados, terminada: true }, { ...luego, terminada: true }];
+  assert.deepEqual(
+    mesasLibresAhora(opciones, idos, 21 * 60, { id: "yo", personas: 4, duracion: 120 }).map((o) => [o.id, o.llega]),
+    [["2", null], ["3", null], ["4", null]],
+  );
+});
+
+test("«Otra mesa»: a igualdad, primero las de abajo", () => {
+  const opciones = [
+    { id: "10", nombre: "Mesa 10", mesas: ["10"], max: 4, zona: "arriba" },
+    { id: "7B", nombre: "7 · extremo B", mesas: ["7B"], max: 5, zona: "baja" },
+  ];
+  const libres = mesasLibresAhora(opciones, [], 21 * 60, { id: "yo", personas: 2, duracion: 120 });
+  assert.deepEqual(libres.map((o) => o.id), ["7B", "10"]);
+});
+
+test("al editar las notas no salen los avisos del sistema, y se conservan los saltos de línea", () => {
+  assert.equal(notasEditables("Trona\n[EMAIL_PENDIENTE] Error 500\nVentana"), "Trona\nVentana");
+  assert.equal(notasEditables(null), "");
 });
 
 test("reservas nuevas: las posteriores a la última vista, sin las de la puerta", () => {

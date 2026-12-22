@@ -13,6 +13,11 @@ export function sinAvisosSistema(t: string | null | undefined): string | null {
   return (t ?? "").split("\n").filter((l) => !/^\[EMAIL_[A-Z]+\]/.test(l.trim())).join(" ").trim() || null;
 }
 
+/** Las notas del bar para editarlas: sin los avisos del sistema, línea a línea. */
+export function notasEditables(t: string | null | undefined): string {
+  return (t ?? "").split("\n").filter((l) => !/^\[EMAIL_[A-Z]+\]/.test(l.trim())).join("\n").trim();
+}
+
 // Frases que mencionan alergias para decir que no hay o que faltan: no son un aviso.
 const NEGACIONES = [
   /\b(sin|ninguna?|no hay|no tiene[n]?|no)\s+(\w+\s+){0,2}alergi\w*/g,
@@ -166,7 +171,7 @@ export function emailPendiente(notasInternas: string | null | undefined): boolea
 // Tipos mínimos (estructurales) para no depender de los componentes: valen las reservas del planning.
 
 type Tramo = { estado: string; inicio: number; duracion: number; finPrevisto: number; sobre: number; terminada: boolean };
-type ConMesa = { id: string; nombre: string; personas: number; estado: string; hora: string; inicio: number; duracion: number; opcion: { mesas: string[] } | null };
+type ConMesa = { id: string; nombre: string; personas: number; estado: string; hora: string; inicio: number; duracion: number; terminada?: boolean; opcion: { mesas: string[] } | null };
 
 /**
  * Entre refresco y refresco (o sin conexión) el tiempo sigue pasando: quien está sentado y se
@@ -222,6 +227,8 @@ export interface EnCola {
   /** Para decir de quién era si no se puede guardar */
   nombre: string;
   mesas?: string[];
+  /** Vinieron y ya no están (al cerrar el servicio): cuentan como visita sin ocupar la mesa */
+  seFueron?: boolean;
   /** El servidor dice que en esa mesa sigue sentada otra gente: espera a que alguien decida */
   ocupante?: Ocupante;
   /** Veces que el servidor ha contestado con un error que no se conoce */
@@ -263,7 +270,9 @@ export function aplicarCola<T extends Tramo & { id: string; fijada?: boolean; op
     let r: T & { pendiente?: AccionCola } = original;
     for (const x of cola) {
       if (x.id !== original.id || paradas.has(x.id)) continue;
-      if (x.accion === "llegado") {
+      if (x.accion === "llegado" && x.seFueron) {
+        r = { ...r, estado: "llegado", terminada: true, sobre: 0, pendiente: x.accion };
+      } else if (x.accion === "llegado") {
         const real = ocupacionReal({ estado: "llegado", inicio: r.inicio, duracion: r.duracion, terminada: false }, ahoraMin);
         const opcion = x.mesas
           ? (opciones.find((o) => o.mesas.length === x.mesas!.length && o.mesas.every((m) => x.mesas!.includes(m))) ?? {
@@ -288,7 +297,7 @@ export function trasEnviar(res: { ok: boolean; error?: string } | null, intentos
   if (!res) return "esperar";
   if (res.ok) return "hecho";
   // Lo que no va a cambiar por mucho que se reintente
-  if (["estado_cambiado", "no_es_hoy", "aun_no_ha_empezado", "no_existe", "datos", "mesa_desconocida"].includes(res.error ?? "")) return "descartar";
+  if (["estado_cambiado", "no_es_hoy", "aun_no_ha_empezado", "no_existe", "datos", "mesa_desconocida", "por_aprobar", "aun_no_es_hoy"].includes(res.error ?? "")) return "descartar";
   // Cualquier otro error contestado: a la tercera se deja, que si no bloquea todo lo que va detrás
   return intentos + 1 >= 3 ? "rendirse" : "esperar";
 }
@@ -329,9 +338,10 @@ export function resumenDia(enPie: { fuente: string; personas: number }[], cerrad
 
 /**
  * Mesas (o juntas) donde se puede sentar ya a esta reserva: sin nadie ahora mismo. `llega` = hora de
- * quien la tiene reservada antes de que acaben (null si no espera a nadie); esas van al final.
+ * quien la tiene reservada antes de que acaben (null si no espera a nadie); esas van al final. A
+ * igualdad, primero las de abajo.
  */
-export function mesasLibresAhora<O extends { id: string; mesas: string[]; max: number }>(
+export function mesasLibresAhora<O extends { id: string; mesas: string[]; max: number; zona?: string }>(
   opciones: O[],
   reservas: ConMesa[],
   ahoraMin: number,
@@ -340,12 +350,12 @@ export function mesasLibresAhora<O extends { id: string; mesas: string[]; max: n
   return opciones
     .filter((o) => o.max >= quien.personas)
     .flatMap((o) => {
-      const suyas = reservas.filter((r) => r.id !== quien.id && r.opcion?.mesas.some((m) => o.mesas.includes(m)));
+      const suyas = reservas.filter((r) => r.id !== quien.id && !r.terminada && r.opcion?.mesas.some((m) => o.mesas.includes(m)));
       if (suyas.some((r) => r.inicio <= ahoraMin && ahoraMin < r.inicio + r.duracion)) return [];
       const prox = suyas.filter((r) => r.inicio > ahoraMin && r.inicio < ahoraMin + quien.duracion).sort((a, b) => a.inicio - b.inicio)[0];
       return [{ ...o, llega: prox?.hora ?? null }];
     })
-    .sort((a, b) => Number(!!a.llega) - Number(!!b.llega) || a.max - b.max || a.mesas.length - b.mesas.length);
+    .sort((a, b) => Number(!!a.llega) - Number(!!b.llega) || Number(a.zona === "arriba") - Number(b.zona === "arriba") || a.max - b.max || a.mesas.length - b.mesas.length);
 }
 
 /** Reservas apuntadas después de la última vista. Las de la puerta (sin reserva) no cuentan. */
