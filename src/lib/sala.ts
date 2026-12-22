@@ -113,3 +113,25 @@ export function duracionTexto(min: number): string {
   const m = min % 60;
   return m ? `${h} h ${m} min` : `${h} h`;
 }
+
+/** Una mesa con gente sentada que ya ha cumplido su tiempo sigue ocupada este rato más, y así mientras nadie toque «Se han ido». */
+export const MARGEN_SIGUEN_MIN = 15;
+/** Pasado este tiempo de su hora de salida, se da por hecho que se fueron y nadie lo apuntó: la mesa se libera sola. */
+export const MAX_PASADO_MIN = 180;
+
+/**
+ * Cuánto ocupa de verdad una reserva ahora mismo. Quien está sentado ocupa su mesa hasta que
+ * alguien toque «Se han ido»: si se pasa de su tiempo, la mesa no sale libre ni se vende en la web.
+ * `terminada` = ya se tocó «Se han ido». `ahoraMin` = minuto del servicio (null si el día no es hoy).
+ * Devuelve la duración que cuenta para el planning y cuántos minutos se pasa de su hora (`sobre`).
+ */
+export function ocupacionReal(
+  r: { estado: string; inicio: number; duracion: number; terminada: boolean },
+  ahoraMin: number | null,
+): { duracion: number; sobre: number } {
+  const previsto = { duracion: r.duracion, sobre: 0 };
+  if (ahoraMin === null || r.estado !== "llegado" || r.terminada) return previsto;
+  const sobre = ahoraMin - (r.inicio + r.duracion);
+  if (sobre < 0 || sobre > MAX_PASADO_MIN) return previsto;
+  return { duracion: ahoraMin + MARGEN_SIGUEN_MIN - r.inicio, sobre };
+}
