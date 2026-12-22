@@ -1,7 +1,27 @@
 // Pruebas de las ayudas de sala (funciones puras). `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { coincideBusqueda, emailPendiente, ocupacionReal, partirNombre, MARGEN_SIGUEN_MIN, MAX_PASADO_MIN } from "../src/lib/sala.ts";
+import {
+  coincideBusqueda,
+  emailPendiente,
+  ocupacionReal,
+  partirNombre,
+  MARGEN_SIGUEN_MIN,
+  MAX_PASADO_MIN,
+  aplicarCola,
+  diaAlQueSaltar,
+  encolar,
+  horaSalida,
+  mesasLibresAhora,
+  ponerAlDia,
+  reservasNuevas,
+  resumenDia,
+  siguienteEnCola,
+  siguienteLlegada,
+  sinMarcar,
+  textoFicha,
+  trasEnviar,
+} from "../src/lib/sala.ts";
 
 const cena = { estado: "llegado", inicio: 20 * 60, duracion: 135, terminada: false }; // 20:00–22:15
 
@@ -65,4 +85,153 @@ test("se sabe si a la reserva no le llegó el email", () => {
   assert.equal(emailPendiente("VIP\n[EMAIL_BOUNCE] El email ha rebotado"), true);
   assert.equal(emailPendiente("Mesa tranquila"), false);
   assert.equal(emailPendiente(null), false);
+});
+
+// ── Planning del iPad de la barra ──
+
+const res = (x: object) => ({
+  id: "a",
+  nombre: "Laura",
+  fuente: "app",
+  estado: "confirmada",
+  hora: "21:30",
+  inicio: 21 * 60 + 30,
+  duracion: 120,
+  finPrevisto: 23 * 60 + 30,
+  sobre: 0,
+  terminada: false,
+  personas: 4,
+  creada: null as string | null,
+  opcion: { id: "3", nombre: "Mesa 3", mesas: ["3"] } as { id: string; nombre: string; mesas: string[] } | null,
+  ...x,
+});
+const sentados = res({ id: "s", nombre: "Pep", estado: "llegado", inicio: 19 * 60, duracion: 135, finPrevisto: 21 * 60 + 15 });
+
+test("sin refrescos (sin red), quien se pasa de su hora sigue ocupando la mesa", () => {
+  const r = ponerAlDia(sentados, 21 * 60 + 35);
+  assert.equal(r.sobre, 20);
+  assert.equal(r.inicio + r.duracion, 21 * 60 + 35 + MARGEN_SIGUEN_MIN);
+  assert.equal(horaSalida(r), 21 * 60 + 15); // la hora de salida que se enseña es la prevista
+  assert.equal(ponerAlDia({ ...sentados, terminada: true }, 21 * 60 + 35).sobre, 0);
+  assert.equal(horaSalida(sentados), 21 * 60 + 15);
+});
+
+test("avisa de la reserva que llega en 30 min a una de las mesas ocupadas", () => {
+  const laura = res({ opcion: { id: "3+4", nombre: "Mesas 3+4", mesas: ["3", "4"] } });
+  const lejos = res({ id: "l", inicio: 22 * 60 + 30, hora: "22:30" });
+  const a = siguienteLlegada(sentados, [sentados, lejos, laura], 21 * 60);
+  assert.deepEqual(a, { id: "a", mesa: "3", nombre: "Laura", personas: 4, hora: "21:30" });
+  assert.equal(siguienteLlegada(sentados, [sentados, laura], 20 * 60 + 30), null); // falta una hora
+  assert.equal(siguienteLlegada(sentados, [{ ...laura, estado: "llegado" }], 21 * 60), null);
+  assert.equal(siguienteLlegada(sentados, [{ ...laura, opcion: { id: "5", nombre: "Mesa 5", mesas: ["5"] } }], 21 * 60), null);
+  assert.equal(siguienteLlegada(sentados, [laura], 21 * 60 + 40)?.nombre, "Laura"); // va tarde: sigue esperando mesa
+});
+
+test("la cola sin conexión guarda en orden y no repite el mismo toque", () => {
+  const llega = { id: "a", tipo: "app" as const, accion: "llegado" as const, nombre: "Laura" };
+  const seVan = { id: "a", tipo: "app" as const, accion: "se_han_ido" as const, nombre: "Laura" };
+  let cola = encolar([], llega);
+  cola = encolar(cola, seVan);
+  cola = encolar(cola, { ...llega, mesas: ["5"] });
+  assert.deepEqual(cola.map((x) => x.accion), ["llegado", "se_han_ido"]);
+  assert.deepEqual(cola[0].mesas, ["5"]);
+  // «No vino» sustituye a un «Ha llegado» que aún no se había enviado
+  assert.deepEqual(encolar([llega], { ...llega, accion: "no_show" }).map((x) => x.accion), ["no_show"]);
+});
+
+test("lo que está en la cola se ve como pendiente de guardar", () => {
+  const opciones = [{ id: "5", nombre: "Mesa 5", mesas: ["5"], max: 4 }];
+  const [a] = aplicarCola([res({})], [{ id: "a", tipo: "app", accion: "llegado", nombre: "Laura", mesas: ["5"] }], opciones);
+  assert.equal(a.estado, "llegado");
+  assert.equal(a.opcion?.nombre, "Mesa 5");
+  assert.equal(a.pendiente, "llegado");
+  const [b] = aplicarCola([res({})], [{ id: "a", tipo: "app", accion: "no_show", nombre: "Laura" }], opciones);
+  assert.equal(b.estado, "confirmada");
+  assert.equal(b.pendiente, "no_show");
+  const [c] = aplicarCola([sentados], [{ id: "s", tipo: "app", accion: "se_han_ido", nombre: "Pep" }], opciones);
+  assert.equal(c.pendiente, "se_han_ido");
+  assert.equal(c.sobre, 0);
+});
+
+test("al reenviar: hecho, descartar si había cambiado, esperar si no hay respuesta", () => {
+  assert.equal(trasEnviar({ ok: true }), "hecho");
+  assert.equal(trasEnviar({ ok: false, error: "estado_cambiado" }), "descartar");
+  assert.equal(trasEnviar({ ok: false, error: "no_es_hoy" }), "descartar");
+  assert.equal(trasEnviar({ ok: false, error: "fetch failed" }), "esperar"); // fallo del servidor: se reintenta
+  assert.equal(trasEnviar(null), "esperar");
+});
+
+test("al reenviar: tres respuestas con un error raro y se deja, para no bloquear lo de detrás", () => {
+  const fallo = { ok: false, error: "algo_raro" };
+  assert.equal(trasEnviar(fallo, 0), "esperar");
+  assert.equal(trasEnviar(fallo, 1), "esperar");
+  assert.equal(trasEnviar(fallo, 2), "rendirse");
+  assert.equal(trasEnviar(null, 50), "esperar"); // sin respuesta se espera lo que haga falta
+  assert.equal(trasEnviar({ ok: true }, 2), "hecho");
+});
+
+test("la ficha del cliente en una línea", () => {
+  assert.equal(
+    textoFicha({ visitas: 2, noShows: 0, notas: null, ultimaNota: "Alergia a los frutos secos" }),
+    "3ª visita · la última vez: Alergia a los frutos secos",
+  );
+  assert.equal(textoFicha({ visitas: 0, noShows: 2, notas: "Cliente habitual", ultimaNota: null }), "Cliente habitual · no vino 2 veces");
+  assert.equal(textoFicha({ visitas: 0, noShows: 0, notas: null, ultimaNota: null }), null);
+  assert.equal(textoFicha(null), null);
+});
+
+test("cerrar servicio: las confirmadas cuya hora ya pasó y nadie marcó", () => {
+  const pasada = res({ id: "p", inicio: 20 * 60 });
+  const futura = res({ id: "f", inicio: 23 * 60 });
+  const validar = res({ id: "v", inicio: 20 * 60, estado: "pendiente_aprobacion" });
+  const todas = [futura, pasada, validar, sentados];
+  assert.deepEqual(sinMarcar(todas, 21 * 60).map((r) => r.id), ["p"]);
+  assert.deepEqual(sinMarcar(todas, Infinity).map((r) => r.id), ["p", "f"]); // día pasado
+  assert.deepEqual(sinMarcar(todas, null), []); // día futuro
+});
+
+test("resumen del día", () => {
+  const r = resumenDia(
+    [res({ personas: 4 }), res({ id: "w", fuente: "walkin", personas: 3 }), res({ id: "g", personas: 16 })],
+    [{ estado: "no_show" }, { estado: "cancelada" }, { estado: "cancelada" }],
+  );
+  assert.deepEqual(r, { reservas: 2, personas: 20, sinReserva: 1, personasSinReserva: 3, noVinieron: 1, canceladas: 2 });
+});
+
+test("«Otra mesa»: las libres ahora, primero las que no esperan a nadie", () => {
+  const opciones = [
+    { id: "2", nombre: "Mesa 2", mesas: ["2"], max: 4 },
+    { id: "3", nombre: "Mesa 3", mesas: ["3"], max: 4 },
+    { id: "4", nombre: "Mesa 4", mesas: ["4"], max: 4 },
+    { id: "5", nombre: "Mesa 5", mesas: ["5"], max: 2 },
+  ];
+  const luego = res({ id: "b", inicio: 21 * 60 + 45, hora: "21:45", opcion: { id: "2", nombre: "Mesa 2", mesas: ["2"] } });
+  const libres = mesasLibresAhora(opciones, [sentados, luego, res({ id: "yo", inicio: 21 * 60 })], 21 * 60, { id: "yo", personas: 4, duracion: 120 });
+  assert.deepEqual(libres.map((o) => [o.id, o.llega]), [["4", null], ["2", "21:45"]]);
+});
+
+test("reservas nuevas: las posteriores a la última vista, sin las de la puerta", () => {
+  const vieja = res({ id: "v", creada: "2026-12-22T18:00:00.000+00:00" });
+  const nueva = res({ id: "n", creada: "2026-12-22T20:00:00.000000+00:00" });
+  const puerta = res({ id: "w", fuente: "walkin", creada: "2026-12-22T20:00:00+00:00" });
+  assert.deepEqual(reservasNuevas([vieja, nueva, puerta], "2026-12-22T19:00:00Z").map((r) => r.id), ["n"]);
+});
+
+test("al cambiar el día de servicio, la pantalla de «hoy» pasa al día nuevo", () => {
+  assert.equal(diaAlQueSaltar("2026-12-22", "2026-12-23", "2026-12-22"), "2026-12-23");
+  assert.equal(diaAlQueSaltar("2026-12-22", "2026-12-23", "2026-12-30"), null); // se estaba mirando otro día
+  assert.equal(diaAlQueSaltar("2026-12-22", "2026-12-22", "2026-12-22"), null);
+});
+
+test("un «Ha llegado» parado por mesa ocupada no se pinta, ni lo que venga detrás de esa reserva", () => {
+  const ocupante = { id: "o", tipo: "app" as const, nombre: "Pep", mesas: ["3"] };
+  const cola = [
+    { id: "a", tipo: "app" as const, accion: "llegado" as const, nombre: "Laura", ocupante },
+    { id: "a", tipo: "app" as const, accion: "se_han_ido" as const, nombre: "Laura" },
+  ];
+  const [a] = aplicarCola([res({})], cola, []);
+  assert.equal(a.estado, "confirmada");
+  assert.equal(a.pendiente, undefined);
+  assert.equal(siguienteEnCola(cola), undefined);
+  assert.equal(siguienteEnCola([...cola, { id: "b", tipo: "app", accion: "no_show", nombre: "Kim" }])?.id, "b");
 });
