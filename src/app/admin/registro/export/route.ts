@@ -1,7 +1,7 @@
-import { createServiceClient } from "@/lib/supabase/server";
 import { requireAdmin } from "@/lib/require-admin";
 import { countryFromPhone } from "@/lib/phone-country";
-import type { Reserva } from "@/lib/supabase/types";
+import { CANAL_LABEL, csvCell, visiblesEnElDia } from "@/lib/canales";
+import { leerApuntes } from "../leer";
 
 export const dynamic = "force-dynamic";
 
@@ -27,33 +27,11 @@ function madeOn(iso: string): string {
   });
 }
 
-function csvCell(value: unknown): string {
-  const s = value == null ? "" : String(value);
-  // Entrecomillar si contiene coma, comilla, salto de línea; escapar comillas
-  if (/[",\n\r]/.test(s)) {
-    return `"${s.replace(/"/g, '""')}"`;
-  }
-  return s;
-}
-
 export async function GET() {
   await requireAdmin();
-  const supabase = createServiceClient();
 
-  // Traer todas las reservas en lotes (PostgREST limita a 1000 por consulta)
-  const all: Reserva[] = [];
-  const BATCH = 1000;
-  for (let from = 0; ; from += BATCH) {
-    const { data, error } = await supabase
-      .from("reservas")
-      .select("*")
-      .order("created_at", { ascending: false })
-      .range(from, from + BATCH - 1);
-    if (error) break;
-    const rows = (data ?? []) as Reserva[];
-    all.push(...rows);
-    if (rows.length < BATCH) break;
-  }
+  // Todos los canales. Los «sin reserva» van con su canal, para poder separarlos en la hoja.
+  const all = visiblesEnElDia(await leerApuntes());
 
   const headers = [
     "Hecha el",
@@ -68,6 +46,7 @@ export async function GET() {
     "Email",
     "Estado",
     "Idioma",
+    "Canal",
   ];
 
   const lines = [headers.join(",")];
@@ -76,7 +55,7 @@ export async function GET() {
     const row = [
       madeOn(r.created_at),
       r.fecha,
-      r.hora?.slice(0, 5) ?? "",
+      r.hora,
       r.personas,
       pais?.name ?? "",
       pais?.code ?? "",
@@ -86,12 +65,13 @@ export async function GET() {
       r.email,
       STATUS_LABEL[r.estado] ?? r.estado,
       r.idioma,
+      CANAL_LABEL[r.canal],
     ];
     lines.push(row.map(csvCell).join(","));
   }
 
   // BOM para que Excel interprete UTF-8 (acentos correctos)
-  const csv = "﻿" + lines.join("\r\n");
+  const csv = "\uFEFF" + lines.join("\r\n");
   const today = new Date().toLocaleDateString("sv-SE", { timeZone: "Europe/Madrid" });
 
   return new Response(csv, {

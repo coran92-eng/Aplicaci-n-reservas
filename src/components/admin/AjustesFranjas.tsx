@@ -5,10 +5,12 @@ import { X, Plus, Clock } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { addFranjaBloqueada, removeFranjaBloqueada } from "@/actions/ajustes";
 import { generateTimeSlots } from "@/lib/utils";
+import { franjasReservables, type Cierres } from "@/lib/horario";
 import type { FranjaBloqueada } from "@/lib/supabase/types";
 
 interface Props {
   initial: FranjaBloqueada[];
+  cierres: Cierres;
 }
 
 const TIME_SLOTS = generateTimeSlots();
@@ -22,7 +24,7 @@ function formatFecha(fecha: string): string {
   });
 }
 
-export function AjustesFranjas({ initial }: Props) {
+export function AjustesFranjas({ initial, cierres }: Props) {
   const [franjas, setFranjas] = useState(initial);
   const [newFecha, setNewFecha] = useState("");
   const [newHora, setNewHora] = useState(TIME_SLOTS[0] ?? "13:00");
@@ -30,6 +32,8 @@ export function AjustesFranjas({ initial }: Props) {
   const [adding, setAdding] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [removing, setRemoving] = useState<string | null>(null);
+  // Con el día elegido, solo las horas que la web ofrece ese día
+  const horas = newFecha ? franjasReservables(newFecha, TIME_SLOTS, cierres) : TIME_SLOTS;
 
   async function handleAdd() {
     if (!newFecha) return;
@@ -87,7 +91,12 @@ export function AjustesFranjas({ initial }: Props) {
           <input
             type="date"
             value={newFecha}
-            onChange={(e) => { setNewFecha(e.target.value); setError(null); }}
+            onChange={(e) => {
+              const f = e.target.value;
+              setNewFecha(f);
+              setError(null);
+              if (f && !franjasReservables(f, TIME_SLOTS, cierres).includes(newHora)) setNewHora(franjasReservables(f, TIME_SLOTS, cierres).at(-1) ?? TIME_SLOTS[0]);
+            }}
             className="border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900"
           />
           <select
@@ -95,7 +104,7 @@ export function AjustesFranjas({ initial }: Props) {
             onChange={(e) => setNewHora(e.target.value)}
             className="border border-gray-300 rounded-lg px-3 py-2 text-sm text-gray-900 focus:outline-none focus:ring-2 focus:ring-gray-900 bg-white"
           >
-            {TIME_SLOTS.map((s) => (
+            {horas.map((s) => (
               <option key={s} value={s}>
                 {s}
               </option>

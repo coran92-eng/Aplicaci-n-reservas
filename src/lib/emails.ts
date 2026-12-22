@@ -3,6 +3,8 @@ import { APP_URL } from "./app-url";
 import { ADDRESS, PHONE_DISPLAY, RESTAURANT_PHONE, SITE, telHref, waLink } from "./site";
 import { GRUPO_MIN, grupoUrl, servicioDeHora, type Servicio } from "./resenas";
 import { fechaCorta, nombreCompleto, type PendienteAviso } from "./pendientes-aviso";
+import { avisoCierre, duracionesDeConfig, leerCierres, textoCierre } from "./horario";
+import { duracionPorHora, DURACIONES_POR_DEFECTO } from "./motor";
 
 function getResend(): Resend {
   const key = process.env.RESEND_API_KEY;
@@ -46,6 +48,37 @@ interface ReservaEmailData {
   personas: number;
   cancel_token: string;
   idioma: string;
+  /** Hora de cierre si la mesa no cabe antes de cerrar (null: cabe). Sin dato, lo mira la función de envío. */
+  cierre?: string | null;
+}
+
+// ── Aviso de cierre ────────────────────────────────────────────
+
+/** La hora de cierre que hay que avisar («23:00»), leyendo Ajustes. Si no se puede leer, el email sale sin aviso. */
+async function leerAvisoCierre(data: { fecha: string; hora: string; cierre?: string | null }): Promise<string | null> {
+  if (data.cierre !== undefined) return data.cierre;
+  try {
+    const { createServiceClient } = await import("./supabase/server");
+    const { data: filas, error } = await createServiceClient().from("configuracion").select("clave, valor");
+    if (error) return null;
+    const config: Record<string, unknown> = {};
+    for (const f of (filas ?? []) as { clave: string; valor: unknown }[]) config[f.clave] = f.valor;
+    const duracion = duracionPorHora(data.hora, duracionesDeConfig(config, DURACIONES_POR_DEFECTO));
+    return avisoCierre(data.fecha, data.hora, duracion, leerCierres(config.cierres_semana));
+  } catch (err) {
+    console.error("[EMAIL] No se pudo mirar la hora de cierre:", err);
+    return null;
+  }
+}
+
+/** La frase del aviso. `dia` es «ese día» en la confirmación y «mañana» en el recordatorio. */
+function fraseCierre(cierre: string | null | undefined, idioma: string, manana = false): string {
+  if (!cierre) return "";
+  const { hora, una } = textoCierre(cierre);
+  const L = lang(idioma);
+  if (L === "ca") return `${manana ? "Demà" : "Aquest dia"} tanquem a ${una ? "la" : "les"} ${hora}.`;
+  if (L === "en") return manana ? `Tomorrow we close at ${hora}.` : `We close at ${hora} that day.`;
+  return `${manana ? "Mañana" : "Ese día"} cerramos a ${una ? "la" : "las"} ${hora}.`;
 }
 
 // ── Idioma y fechas ────────────────────────────────────────────
@@ -499,7 +532,8 @@ function confirmationHtml(data: ReservaEmailData, cambio = false): string {
       [tx.time,    displayHora],
       [tx.guests,  `${data.personas}`],
       [tx.address, ADDRESS_LINE],
-    ])}
+    ], data.cierre ? "16px" : "28px")}
+    ${data.cierre ? notice(fraseCierre(data.cierre, data.idioma), C.line) : ""}
     ${button(calendarUrl, tx.cal_btn)}
     ${textLinks([[SITE.maps, tx.maps]])}
     ${textLinks([[modifyUrl, tx.modify], [cancelUrl, tx.cancel]])}`;
@@ -675,7 +709,8 @@ function rejectionHtml(data: Omit<ReservaEmailData, "cancel_token">): string {
 
 // ── Envíos ─────────────────────────────────────────────────────
 
-export async function sendConfirmationEmail(data: ReservaEmailData, opts: { cambio?: boolean } = {}) {
+export async function sendConfirmationEmail(reserva: ReservaEmailData, opts: { cambio?: boolean } = {}) {
+  const data = { ...reserva, cierre: await leerAvisoCierre(reserva) };
   const L = lang(data.idioma);
   const cambio = Boolean(opts.cambio);
   const hora = data.hora.slice(0, 5);
@@ -696,6 +731,7 @@ export async function sendConfirmationEmail(data: ReservaEmailData, opts: { camb
     RESTAURANT_NAME,
     "",
     plainSummary(data),
+    ...(data.cierre ? [fraseCierre(data.cierre, data.idioma)] : []),
     ...(cambio ? [PT[L].changed] : []),
     "",
     plainContact(),
@@ -777,6 +813,7 @@ interface ReminderReconfirmData {
   cancel_token: string;
   reconfirmacion_token: string;
   idioma: string;
+  cierre?: string | null;
 }
 
 function reminderReconfirmHtml(data: ReminderReconfirmData): string {
@@ -840,14 +877,16 @@ function reminderReconfirmHtml(data: ReminderReconfirmData): string {
       [tx.time,    displayHora],
       [tx.guests,  `${data.personas}`],
       [tx.address, ADDRESS_LINE],
-    ])}
+    ], data.cierre ? "16px" : "28px")}
+    ${data.cierre ? notice(fraseCierre(data.cierre, data.idioma, true), C.line) : ""}
     ${button(reconfirmUrl, tx.cta)}
     ${textLinks([[modifyUrl, tx.modify], [cancelUrl, tx.cancel]])}`;
 
   return layout(body, tx.preview, data.idioma);
 }
 
-export async function sendReminderWithReconfirmacion(data: ReminderReconfirmData): Promise<void> {
+export async function sendReminderWithReconfirmacion(reserva: ReminderReconfirmData): Promise<void> {
+  const data = { ...reserva, cierre: await leerAvisoCierre(reserva) };
   const L = lang(data.idioma);
   const hora = data.hora.slice(0, 5);
   // Madrugada (00:xx): «mañana por la noche», para que nadie lo lea como esta misma noche
@@ -864,6 +903,7 @@ export async function sendReminderWithReconfirmacion(data: ReminderReconfirmData
     RESTAURANT_NAME,
     "",
     `${PT[L].reminder}: ${plainSummary(data)}`,
+    ...(data.cierre ? [fraseCierre(data.cierre, data.idioma, true)] : []),
     "",
     plainContact(),
     "",

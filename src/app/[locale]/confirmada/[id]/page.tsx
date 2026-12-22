@@ -8,7 +8,7 @@ import { formatTime } from "@/lib/utils";
 import type { Reserva } from "@/lib/supabase/types";
 import { GtagConversion } from "@/components/GtagConversion";
 import { Shell } from "@/components/site/Shell";
-import { SITE } from "@/lib/site";
+import { SITE, PHONE_DISPLAY, RESTAURANT_PHONE, telHref } from "@/lib/site";
 
 // Página personal de cada reserva: fuera de los buscadores
 export const metadata: Metadata = { robots: { index: false, follow: false } };
@@ -38,9 +38,9 @@ export default async function ConfirmadaPage({
   searchParams,
 }: {
   params: { locale: string; id: string };
-  searchParams: { emailError?: string; token?: string };
+  searchParams: { email?: string; token?: string };
 }) {
-  const emailError = searchParams.emailError;
+  const sinEmail = searchParams.email === "no";
   const t = await getTranslations("confirmation");
 
   if (id === "honeypot") {
@@ -92,6 +92,23 @@ export default async function ConfirmadaPage({
             <p className="cdm-sub">{isPending ? t("subtitle_pending") : t("subtitle")}</p>
           </div>
 
+          {sinEmail && (
+            <div className="cdm-note" role="status" style={{ marginTop: 18 }}>
+              <p>
+                {t.rich(isPending ? "email_fail_pending" : "email_fail", {
+                  telefono: PHONE_DISPLAY,
+                  tel: (chunks) => <a href={telHref(RESTAURANT_PHONE)} className="underline underline-offset-4" style={{ whiteSpace: "nowrap" }}>{chunks}</a>,
+                })}
+              </p>
+              <p style={{ marginTop: 10, display: "flex", flexWrap: "wrap", gap: "8px 20px", fontWeight: 700 }}>
+                {reserva.estado === "confirmada" && (
+                  <Link href={`/${locale}/modificar/${reserva.cancel_token}`} className="underline underline-offset-4">{t("modify_link")}</Link>
+                )}
+                <Link href={`/${locale}/cancelar/${reserva.cancel_token}`} className="underline underline-offset-4">{t("cancel_link")}</Link>
+              </p>
+            </div>
+          )}
+
           <h2 className="cdm-lab" style={{ margin: "22px 0 8px" }}>{t("details")}</h2>
           <dl className="cdm-dl">
             <div>
@@ -120,7 +137,7 @@ export default async function ConfirmadaPage({
           )}
 
           <div style={{ marginTop: 18 }}>
-            {isPending ? (
+            {sinEmail ? null : isPending ? (
               <p className="cdm-note">{t("pending_info")}</p>
             ) : (
               <p className="cdm-t" style={{ fontSize: "0.9375rem" }}>
@@ -131,13 +148,6 @@ export default async function ConfirmadaPage({
               </p>
             )}
           </div>
-
-          {emailError && (
-            <div className="cdm-err" role="alert" style={{ marginTop: 14 }}>
-              <p style={{ fontWeight: 700 }}>{t("email_not_sent")}</p>
-              <code>{emailError}</code>
-            </div>
-          )}
 
           <div className="cdm-btns">
             <a className="cdm-btn bg-primary text-primary-foreground inline-flex items-center justify-center" href={SITE.maps}>

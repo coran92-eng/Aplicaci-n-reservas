@@ -1,9 +1,9 @@
 import { createServiceClient } from "@/lib/supabase/server";
 import type { Reserva } from "@/lib/supabase/types";
 import { SearchForm } from "@/components/admin/SearchForm";
-import { formatTime } from "@/lib/utils";
 import Link from "next/link";
-import { todayBarcelona } from "@/lib/utils";
+import { fechaServicioBarcelona } from "@/lib/utils";
+import { CANAL_LABEL, apunteApp, apunteExterna, filtrosBusqueda, type Apunte } from "@/lib/canales";
 import { requireAdmin } from "@/lib/require-admin";
 
 export const dynamic = "force-dynamic";
@@ -31,25 +31,30 @@ export default async function BuscarPage({
 }) {
   await requireAdmin();
   const q = (searchParams.q ?? "").trim();
-  const today = todayBarcelona();
+  const today = fechaServicioBarcelona();
 
-  let reservas: Reserva[] = [];
+  let reservas: Apunte[] = [];
 
-  if (q.length >= 2) {
+  // Cada palabra tiene que aparecer en algún dato: así se puede buscar «nombre apellido»
+  const deApp = q.length >= 2 ? filtrosBusqueda(q, ["nombre", "apellido", "email", "telefono"]) : [];
+  if (deApp.length) {
     const supabase = createServiceClient();
-    const pattern = `%${q}%`;
+    let app = supabase.from("reservas").select("*");
+    for (const f of deApp) app = app.or(f);
+    let ext = supabase.from("reservas_externas").select("id, fuente, fecha, hora, personas, nombre, telefono, estado, notas, created_at");
+    for (const f of filtrosBusqueda(q, ["nombre", "telefono"])) ext = ext.or(f);
 
-    const { data } = await supabase
-      .from("reservas")
-      .select("*")
-      .or(
-        `nombre.ilike.${pattern},apellido.ilike.${pattern},email.ilike.${pattern},telefono.ilike.${pattern}`
-      )
-      .order("fecha", { ascending: false })
-      .order("hora", { ascending: true })
-      .limit(50);
+    const [a, e] = await Promise.all([
+      app.order("fecha", { ascending: false }).order("hora", { ascending: true }).limit(50),
+      ext.order("fecha", { ascending: false }).order("hora", { ascending: true }).limit(50),
+    ]);
 
-    reservas = (data ?? []) as Reserva[];
+    reservas = [
+      ...((a.data ?? []) as Reserva[]).map(apunteApp),
+      ...((e.data ?? []) as Parameters<typeof apunteExterna>[0][]).map(apunteExterna),
+    ]
+      .sort((x, y) => y.fecha.localeCompare(x.fecha) || x.hora.localeCompare(y.hora))
+      .slice(0, 50);
   }
 
   return (
@@ -68,8 +73,11 @@ export default async function BuscarPage({
 
           <div className="divide-y border rounded-xl overflow-hidden">
             {reservas.map((r) => {
+              // Las de fuera se abren en su ficha del planning; las de la web y del bar, en la lista del día
               const href =
-                r.fecha === today ? "/admin" : `/admin/dia/${r.fecha}`;
+                r.tipo === "externa"
+                  ? `/admin/planning/${r.fecha}?reserva=${r.id}`
+                  : r.fecha === today ? "/admin" : `/admin/dia/${r.fecha}`;
               return (
                 <Link
                   key={r.id}
@@ -83,15 +91,17 @@ export default async function BuscarPage({
                     <p className="text-xs text-gray-500 mt-0.5 truncate">
                       <span className="capitalize">{formatDateShort(r.fecha)}</span>
                       {" · "}
-                      {formatTime(r.hora)}
+                      {r.hora}
                       {" · "}
                       {r.personas} pers.
-                      {" · "}
-                      {r.telefono}
+                      {r.telefono && ` · ${r.telefono}`}
                     </p>
                   </div>
-                  <span className="text-xs text-gray-400 shrink-0">
-                    {STATUS_LABEL[r.estado] ?? r.estado}
+                  <span className="flex flex-col items-end gap-1 shrink-0">
+                    <span className="rounded-full border border-gray-300 bg-gray-50 px-2 py-0.5 text-xs font-semibold text-gray-700">
+                      {CANAL_LABEL[r.canal]}
+                    </span>
+                    <span className="text-xs text-gray-400">{STATUS_LABEL[r.estado] ?? r.estado}</span>
                   </span>
                 </Link>
               );

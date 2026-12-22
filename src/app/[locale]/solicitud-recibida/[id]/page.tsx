@@ -8,6 +8,7 @@ import { formatTime } from "@/lib/utils";
 import type { Reserva } from "@/lib/supabase/types";
 import { GtagConversion } from "@/components/GtagConversion";
 import { Shell } from "@/components/site/Shell";
+import { PHONE_DISPLAY, RESTAURANT_PHONE, telHref } from "@/lib/site";
 
 // Página personal de cada solicitud: fuera de los buscadores
 export const metadata: Metadata = { robots: { index: false, follow: false } };
@@ -26,9 +27,9 @@ export default async function SolicitudRecibidaPage({
   searchParams,
 }: {
   params: { locale: string; id: string };
-  searchParams: { emailError?: string; token?: string };
+  searchParams: { email?: string; token?: string };
 }) {
-  const emailError = searchParams.emailError;
+  const sinEmail = searchParams.email === "no";
   const t = await getTranslations("confirmation");
 
   const supabase = createServiceClient();
@@ -72,12 +73,19 @@ export default async function SolicitudRecibidaPage({
             </div>
           </dl>
 
-          <p className="cdm-note" style={{ marginTop: 18 }}>{t("pending_info")}</p>
+          {!sinEmail && <p className="cdm-note" style={{ marginTop: 18 }}>{t("pending_info")}</p>}
 
-          {emailError && (
-            <div className="cdm-err" role="alert" style={{ marginTop: 14 }}>
-              <p style={{ fontWeight: 700 }}>{t("email_not_sent")}</p>
-              <code>{emailError}</code>
+          {sinEmail && (
+            <div className="cdm-note" role="status" style={{ marginTop: 14 }}>
+              <p>
+                {t.rich("email_fail_pending", {
+                  telefono: PHONE_DISPLAY,
+                  tel: (chunks) => <a href={telHref(RESTAURANT_PHONE)} className="underline underline-offset-4" style={{ whiteSpace: "nowrap" }}>{chunks}</a>,
+                })}
+              </p>
+              <p style={{ marginTop: 10, fontWeight: 700 }}>
+                <Link href={`/${locale}/cancelar/${reserva.cancel_token}`} className="underline underline-offset-4">{t("cancel_link")}</Link>
+              </p>
             </div>
           )}
 

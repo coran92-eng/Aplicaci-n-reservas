@@ -71,7 +71,7 @@ function getClientIp(): string {
 }
 
 export type CreateReservaResult =
-  | { ok: true; id: string; estado: string; cancelToken: string; emailSent?: boolean; emailError?: string }
+  | { ok: true; id: string; estado: string; cancelToken: string; emailSent?: boolean }
   | { ok: false; error: string; field?: string; dbError?: string };
 
 export async function createReserva(
@@ -367,7 +367,7 @@ export async function createReserva(
 
   await Promise.allSettled(background);
 
-  return { ok: true, id, estado: esPendiente ? "pendiente_aprobacion" : "confirmada", cancelToken, emailSent, emailError };
+  return { ok: true, id, estado: esPendiente ? "pendiente_aprobacion" : "confirmada", cancelToken, emailSent };
 }
 
 export async function updateReserva(
@@ -735,7 +735,7 @@ export async function getPendingCount(): Promise<number> {
   return count ?? 0;
 }
 
-export type ModificarReservaResult = { ok: true; newToken: string; reservaId: string } | { ok: false; error: string };
+export type ModificarReservaResult = { ok: true; newToken: string; reservaId: string; emailSent: boolean } | { ok: false; error: string };
 
 export async function modificarReserva(
   token: string,
@@ -828,6 +828,7 @@ export async function modificarReserva(
   if (error) return { ok: false, error: "generic" };
 
   // Email al cliente con los datos nuevos y aviso al bar (se esperan: en Vercel lo pendiente puede perderse)
+  let emailSent = true;
   await Promise.allSettled([
     sendConfirmationEmail({
       id: reserva.id,
@@ -839,7 +840,7 @@ export async function modificarReserva(
       personas: reserva.personas,
       cancel_token: newToken,
       idioma: reserva.idioma,
-    }, { cambio: true }).catch(console.error),
+    }, { cambio: true }).catch((err) => { emailSent = false; console.error(err); }),
     sendAdminNotification({
       tipo: "modificacion",
       antes: { fecha: reserva.fecha, hora: reserva.hora },
@@ -854,7 +855,7 @@ export async function modificarReserva(
     }).catch(console.error),
   ]);
 
-  return { ok: true, newToken, reservaId: reserva.id };
+  return { ok: true, newToken, reservaId: reserva.id, emailSent };
 }
 
 // Returns total confirmed persons per date for a date range (for availability dots)

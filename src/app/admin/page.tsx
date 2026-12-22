@@ -1,34 +1,23 @@
-import { createServiceClient } from "@/lib/supabase/server";
 import { ReservationList } from "@/components/admin/ReservationList";
 import { DayNavigation } from "@/components/admin/DayNavigation";
 import { AutoRefresh } from "@/components/admin/AutoRefresh";
-import { todayBarcelona } from "@/lib/utils";
-import type { Reserva } from "@/lib/supabase/types";
+import { fechaServicioBarcelona } from "@/lib/utils";
 import { requireAdmin } from "@/lib/require-admin";
+import { cargarDiaPanel } from "./dia/cargar";
 
 export const dynamic = "force-dynamic";
 
 export default async function AdminPage() {
   await requireAdmin();
-  const today = todayBarcelona();
-  let reservas: Reserva[] = [];
+  // Día de servicio: hasta las 6:00 sigue siendo la noche anterior
+  const today = fechaServicioBarcelona();
+  let dia: Awaited<ReturnType<typeof cargarDiaPanel>> = { reservas: [], externas: [], totales: { reservas: 0, personas: 0 } };
 
   try {
-    const supabase = createServiceClient();
-    const { data } = await supabase
-      .from("reservas")
-      .select("*")
-      .eq("fecha", today)
-      .order("hora", { ascending: true });
-    reservas = (data ?? []) as Reserva[];
+    dia = await cargarDiaPanel(today);
   } catch {
     // DB unavailable — render empty state so the page doesn't crash
   }
-
-  const active = reservas.filter(
-    (r) => r.estado !== "cancelada" && r.estado !== "rechazada"
-  );
-  const totalPersonas = active.reduce((s, r) => s + r.personas, 0);
 
   return (
     <>
@@ -36,10 +25,10 @@ export default async function AdminPage() {
       <AutoRefresh intervalMs={300000} />
       <DayNavigation
         currentDate={today}
-        totalReservas={active.length}
-        totalPersonas={totalPersonas}
+        totalReservas={dia.totales.reservas}
+        totalPersonas={dia.totales.personas}
       />
-      <ReservationList reservas={reservas} currentDate={today} />
+      <ReservationList reservas={dia.reservas} externas={dia.externas} currentDate={today} />
     </>
   );
 }

@@ -1,8 +1,9 @@
 import { createServiceClient } from "@/lib/supabase/server";
 import { requireAdmin } from "@/lib/require-admin";
-import type { Reserva } from "@/lib/supabase/types";
 import { countryFromPhone } from "@/lib/phone-country";
-import { formatTime, todayBarcelona, addDaysToDate } from "@/lib/utils";
+import { fechaServicioBarcelona, addDaysToDate } from "@/lib/utils";
+import { CANAL_LABEL } from "@/lib/canales";
+import { contarApuntes, leerApuntes } from "./leer";
 import { computeStats } from "@/lib/registro-stats";
 import { RegistroStats } from "@/components/admin/RegistroStats";
 import { AutoRefresh } from "@/components/admin/AutoRefresh";
@@ -49,17 +50,19 @@ function formatBookedFor(fecha: string): string {
 export default async function RegistroPage({
   searchParams,
 }: {
-  searchParams: { page?: string };
+  searchParams: { page?: string; ver?: string };
 }) {
   await requireAdmin();
 
   const page = Math.max(1, parseInt(searchParams.page ?? "1", 10) || 1);
   const from = (page - 1) * PAGE_SIZE;
-  const to = from + PAGE_SIZE - 1;
+  const hasta = from + PAGE_SIZE;
+  // La tabla enseña las reservas; los «sin reserva», aparte
+  const sinReserva = searchParams.ver === "sin-reserva";
 
   const supabase = createServiceClient();
 
-  const today = todayBarcelona();
+  const today = fechaServicioBarcelona();
   // Ventana por día de servicio: desde el día 1 del mes anterior hasta +7 días
   const [ty, tm] = today.split("-").map(Number);
   const pmY = tm === 1 ? ty - 1 : ty;
@@ -70,29 +73,21 @@ export default async function RegistroPage({
   const dow = (new Date(ty, tm - 1, Number(today.split("-")[2])).getDay() + 6) % 7;
   const createdFrom = addDaysToDate(addDaysToDate(today, -dow), -7);
 
-  const [{ data, count }, { data: fechaData }, { data: createdData }, { data: cfgData }] =
-    await Promise.all([
-      supabase
-        .from("reservas")
-        .select("*", { count: "exact" })
-        .order("created_at", { ascending: false })
-        .range(from, to),
-      supabase.from("reservas").select("*").gte("fecha", fechaFrom).lte("fecha", fechaTo).limit(2000),
-      supabase.from("reservas").select("*").gte("created_at", createdFrom).limit(2000),
-      supabase.from("configuracion").select("clave, valor").eq("clave", "tope_por_franja_personas"),
-    ]);
+  const [ultimas, cuantas, fechaRows, createdRows, { data: cfgData }] = await Promise.all([
+    leerApuntes({ solo: sinReserva ? "sin_reserva" : "reservas", maximo: hasta }),
+    contarApuntes(),
+    leerApuntes({ fechas: [fechaFrom, fechaTo] }),
+    leerApuntes({ creadasDesde: createdFrom }),
+    supabase.from("configuracion").select("clave, valor").eq("clave", "tope_por_franja_personas"),
+  ]);
 
-  const reservas = (data ?? []) as Reserva[];
+  const filas = ultimas.slice(from, hasta);
   const cfgRows = (cfgData ?? []) as { clave: string; valor: unknown }[];
   const topePorFranja = (cfgRows[0]?.valor as number) ?? 30;
-  const stats = computeStats({
-    fechaRows: (fechaData ?? []) as Reserva[],
-    createdRows: (createdData ?? []) as Reserva[],
-    today,
-    topePorFranja,
-  });
-  const total = count ?? 0;
+  const stats = computeStats({ fechaRows, createdRows, today, topePorFranja });
+  const total = sinReserva ? cuantas.sinReserva : cuantas.reservas;
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const base = sinReserva ? "/admin/registro?ver=sin-reserva&" : "/admin/registro?";
 
   return (
     <div className="max-w-4xl mx-auto px-4 py-6 pb-24">
@@ -106,9 +101,9 @@ export default async function RegistroPage({
             <RefreshCw className="h-3 w-3" />
             se actualiza sola
           </span>
-          <span className="text-sm text-gray-500 shrink-0">{total} en total</span>
+          <span className="text-sm text-gray-500 shrink-0">{cuantas.reservas} reservas</span>
         </div>
-        {total > 0 && (
+        {cuantas.reservas + cuantas.sinReserva > 0 && (
           <a
             href="/admin/registro/export"
             className="inline-flex items-center gap-1.5 text-sm font-medium text-gray-700 border border-gray-200 rounded-lg px-3 py-1.5 hover:bg-gray-100 transition-colors shrink-0"
@@ -123,9 +118,25 @@ export default async function RegistroPage({
 
       <OpinionesPanel />
 
-      {reservas.length === 0 ? (
+      <div className="mb-3 flex gap-2 text-sm">
+        {[
+          { activa: !sinReserva, href: "/admin/registro", label: `Reservas (${cuantas.reservas})` },
+          { activa: sinReserva, href: "/admin/registro?ver=sin-reserva", label: `Sin reserva (${cuantas.sinReserva})` },
+        ].map((v) => (
+          <Link
+            key={v.href}
+            href={v.href}
+            aria-current={v.activa ? "page" : undefined}
+            className={`rounded-full border px-3 py-1.5 font-medium ${v.activa ? "border-gray-900 bg-gray-900 text-white" : "border-gray-200 bg-white text-gray-700"}`}
+          >
+            {v.label}
+          </Link>
+        ))}
+      </div>
+
+      {filas.length === 0 ? (
         <p className="text-sm text-gray-400 mt-8 text-center">
-          No hay reservas registradas todavía.
+          {sinReserva ? "No hay visitas sin reserva apuntadas." : "No hay reservas registradas todavía."}
         </p>
       ) : (
         <div className="overflow-x-auto border rounded-xl">
@@ -137,11 +148,12 @@ export default async function RegistroPage({
                 <th className="px-3 py-2.5 font-medium text-center">Pers.</th>
                 <th className="px-3 py-2.5 font-medium whitespace-nowrap">País</th>
                 <th className="px-3 py-2.5 font-medium">Cliente</th>
+                <th className="px-3 py-2.5 font-medium">Canal</th>
                 <th className="px-3 py-2.5 font-medium">Estado</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-gray-100">
-              {reservas.map((r) => {
+              {filas.map((r) => {
                 const pais = countryFromPhone(r.telefono);
                 const estado = STATUS[r.estado] ?? {
                   label: r.estado,
@@ -154,7 +166,7 @@ export default async function RegistroPage({
                     </td>
                     <td className="px-3 py-2.5 text-gray-900 whitespace-nowrap capitalize">
                       {formatBookedFor(r.fecha)}
-                      <span className="text-gray-400"> · {formatTime(r.hora)}</span>
+                      <span className="text-gray-400"> · {r.hora}</span>
                     </td>
                     <td className="px-3 py-2.5 text-center font-medium text-gray-900">
                       {r.personas}
@@ -172,6 +184,7 @@ export default async function RegistroPage({
                     <td className="px-3 py-2.5 text-gray-900">
                       {r.nombre} {r.apellido}
                     </td>
+                    <td className="px-3 py-2.5 text-gray-700 whitespace-nowrap">{CANAL_LABEL[r.canal]}</td>
                     <td className="px-3 py-2.5">
                       <span className={`inline-block px-2 py-0.5 rounded-full text-xs font-medium ${estado.className}`}>
                         {estado.label}
@@ -187,24 +200,24 @@ export default async function RegistroPage({
 
       {totalPages > 1 && (
         <div className="flex items-center justify-between mt-4">
-          <PageLink page={page - 1} disabled={page <= 1} label="← Anteriores" />
+          <PageLink href={`${base}page=${page - 1}`} disabled={page <= 1} label="← Anteriores" />
           <span className="text-xs text-gray-400">
             Página {page} de {totalPages}
           </span>
-          <PageLink page={page + 1} disabled={page >= totalPages} label="Siguientes →" />
+          <PageLink href={`${base}page=${page + 1}`} disabled={page >= totalPages} label="Siguientes →" />
         </div>
       )}
     </div>
   );
 }
 
-function PageLink({ page, disabled, label }: { page: number; disabled: boolean; label: string }) {
+function PageLink({ href, disabled, label }: { href: string; disabled: boolean; label: string }) {
   if (disabled) {
     return <span className="text-sm text-gray-300 px-3 py-2">{label}</span>;
   }
   return (
     <Link
-      href={`/admin/registro?page=${page}`}
+      href={href}
       className="text-sm text-gray-700 hover:text-gray-900 px-3 py-2 rounded-lg hover:bg-gray-100 transition-colors"
     >
       {label}

@@ -18,7 +18,9 @@ import { getHorasConMesa } from "@/actions/motor";
 import { generateTimeSlots, todayBarcelona, addDaysToDate, nowBarcelona } from "@/lib/utils";
 import type { FranjaBloqueada, DiaCerrado } from "@/lib/supabase/types";
 import type { NivelDia } from "@/lib/nivel-dia";
-import { HoraPicker, momentoDeHora, type EstadoHora, type Momento } from "@/components/forms/HoraPicker";
+import { AvisoCierre, HoraPicker, momentoDeHora, type EstadoHora, type Momento } from "@/components/forms/HoraPicker";
+import { franjasReservables, type Cierres } from "@/lib/horario";
+import type { Duraciones } from "@/lib/motor";
 import Link from "next/link";
 
 function localeCode(locale: string) {
@@ -167,6 +169,9 @@ interface Props {
   antelacionMax: number;
   /** Color de cada día en el calendario, calculado en el servidor (los que faltan, verdes) */
   dayLevels: Record<string, NivelDia>;
+  /** Hora de cierre de cada día de la semana y cuánto dura una mesa (Ajustes) */
+  cierres: Cierres;
+  duraciones: Duraciones;
   embed?: boolean;
   /** Personas elegidas en la web (?personas=) */
   initialPersonas?: number;
@@ -184,7 +189,7 @@ type EmbedSuccess = {
   nombre: string;
 };
 
-export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, antelacionMax, dayLevels, embed, initialPersonas, initialFecha, origen }: Props) {
+export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, antelacionMax, dayLevels, cierres, duraciones, embed, initialPersonas, initialFecha, origen }: Props) {
   const t = useTranslations("form");
   const tConf = useTranslations("confirmation");
   const locale = useLocale();
@@ -232,7 +237,8 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
     },
   });
 
-  const allSlots = generateTimeSlots();
+  // Las horas del día elegido: hasta una hora antes de cerrar (también sin motor o si la consulta falla)
+  const allSlots = selectedDate ? franjasReservables(selectedDate, generateTimeSlots(), cierres) : generateTimeSlots();
 
   // Cada hora del día elegido: libre, sin mesa (el motor), bloqueada desde el panel o ya pasada (hoy)
   const estadoHora = (() => {
@@ -372,7 +378,8 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
         return;
       }
       const qs = new URLSearchParams({ token: result.cancelToken });
-      if (result.emailError) qs.set("emailError", result.emailError);
+      // Sin detalle técnico: la página de confirmada solo necesita saber que el email no salió
+      if (result.emailSent === false) qs.set("email", "no");
       const destPath = result.estado === "pendiente_aprobacion"
         ? `/${locale}/solicitud-recibida/${result.id}?${qs}`
         : `/${locale}/confirmada/${result.id}?${qs}`;
@@ -568,6 +575,7 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
                   labelledBy="horas-lab"
                 />
               )}
+              {selectedTime && <AvisoCierre fecha={selectedDate} hora={selectedTime} cierres={cierres} duraciones={duraciones} />}
               {errors.hora && <p className="mt-2 text-xs text-destructive">{errMsg(errors.hora.message)}</p>}
             </div>
           )}
@@ -675,6 +683,8 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
               </div>
             </div>
           )}
+
+          {selectedDate && selectedTime && <AvisoCierre fecha={selectedDate} hora={selectedTime} cierres={cierres} duraciones={duraciones} />}
 
           <Button type="submit" size="lg" className="cdm-btn w-full" disabled={submitting}>
             {submitting ? t("submitting") : t("submit")}

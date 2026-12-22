@@ -71,7 +71,8 @@
       "required": "This field is required"
     },
     "mes_anterior": "Previous month",
-    "mes_siguiente": "Next month"
+    "mes_siguiente": "Next month",
+    "aviso_cierre": "We close at {hora} that day."
   },
   "confirmation": {
     "title": "Booking confirmed!",
@@ -84,12 +85,14 @@
     "people": "Guests",
     "name": "Name",
     "comments": "Comments",
-    "email_not_sent": "Email not sent",
     "cancel_info": "Need to cancel? Use the link we sent to your email.",
     "pending_info": "Large groups require manual confirmation. You’ll receive an email with our answer within the next few hours.",
     "address": "How to get here",
     "back_home": "Back to home",
-    "modify_link": "Change date or time"
+    "modify_link": "Change date or time",
+    "email_fail": "Your booking is confirmed, but we couldn’t send you the email. Save this page or call us on <tel>{telefono}</tel>.",
+    "email_fail_pending": "We’ve received your request, but we couldn’t send you the email. Save this page and, if you don’t hear from us, call us on <tel>{telefono}</tel>.",
+    "cancel_link": "Cancel booking"
   },
   "modification": {
     "title": "Modify booking",
