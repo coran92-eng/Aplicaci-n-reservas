@@ -48,6 +48,7 @@
     "momento_noche": "Evening",
     "momento_completo": "Full",
     "momento_no_disponible": "Unavailable",
+    "aviso_nochebuena": "On the night of the 24th we only serve our Christmas menu: €52, or €64 with drinks. We'll get in touch to confirm your booking.",
     "errors": {
       "nombre_min": "First name must be at least 2 characters",
       "nombre_max": "First name cannot exceed 50 characters",

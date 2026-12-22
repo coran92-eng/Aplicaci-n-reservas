@@ -48,6 +48,7 @@
     "momento_noche": "Nit",
     "momento_completo": "Complet",
     "momento_no_disponible": "No disponible",
+    "aviso_nochebuena": "La nit del 24 només servim el Menú de Nadal: 52 €, o 64 € amb beguda. T'escriurem per confirmar la reserva.",
     "errors": {
       "nombre_min": "El nom ha de tenir almenys 2 caràcters",
       "nombre_max": "El nom no pot superar 50 caràcters",
