@@ -258,3 +258,19 @@ test("cuando la fila se vacía, la pareja que estaba en la 7 vuelve a la fila y 
   assert.equal(res.asignacion.get("pareja")?.id, "1");
   assert.equal(res.asignacion.get("grupo")?.id, "7");
 });
+
+// ── La mesa 7: una sola mesa física que se puede partir en dos (Coran, 22/12/2026) ──
+
+test("con mucha gente, la 7 se parte en dos lados: 4 y 4, o 5 y 5", () => {
+  const fila = ["1", "2", "3", "4", "5", "6"].map((m) => R(`f${m}`, "21:00", 2, { fijada: [m] }));
+  for (const [x, y] of [[4, 4], [5, 5], [4, 5]]) {
+    const { asignacion } = asignar([...fila, R("a", "21:00", x), R("b", "21:00", y)], ops);
+    assert.deepEqual([asignacion.get("a")!.mesas, asignacion.get("b")!.mesas].flat().sort(), ["7A", "7B"], `${x} y ${y}`);
+  }
+});
+
+test("los grupos de 7 o más van a la 7 entera, y nunca a un lado si en el otro hay gente", () => {
+  for (const n of [7, 8, 10, 11]) assert.equal(mesaDe([R("g", "21:00", n)], "g"), "7", `${n} personas`);
+  const conGente = [R("otro", "21:00", 4, { fijada: ["7A"], sentada: true }), R("g", "21:00", 8)];
+  assert.ok(!asignar(conGente, ops).asignacion.get("g")!.mesas.some((m) => m.startsWith("7")));
+});
