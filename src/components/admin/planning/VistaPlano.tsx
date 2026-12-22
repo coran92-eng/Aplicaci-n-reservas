@@ -3,8 +3,10 @@
 import { useState } from "react";
 import type { PlanningData, PlanningReserva } from "@/components/admin/PlanningBoard";
 import { hhmm, minutos } from "@/lib/motor";
-import { avisosDe, minutosTarde, sinAvisosSistema } from "@/lib/sala";
+import { avisosDe, duracionTexto, horaSalida, minutosTarde, sinAvisosSistema } from "@/lib/sala";
 import { SentarRapido } from "./SentarRapido";
+import { BotonesMesa, Pendiente } from "./piezas";
+import type { Acciones } from "./useAcciones";
 
 /**
  * Esquema de la sala. Posiciones en % de cada planta: se pueden ajustar al plano real.
@@ -65,7 +67,7 @@ export function VistaPlano({
   ahoraMin,
   horaInicial = "20:30",
   grande,
-  pending,
+  acciones,
   onAbrir,
   onSentar,
 }: {
@@ -74,9 +76,9 @@ export function VistaPlano({
   /** Hora con la que se abre otro día que no es hoy (13:30 si el día es sobre todo de mediodía) */
   horaInicial?: string;
   grande: boolean;
-  pending: boolean;
+  acciones: Acciones;
   onAbrir: (r: PlanningReserva) => void;
-  onSentar: (mesas: string[], personas: number) => void;
+  onSentar: (mesas: string[], personas: number) => Promise<boolean>;
 }) {
   const [hora, setHora] = useState<string>(ahoraMin !== null ? "" : horaInicial);
   const [sentarEn, setSentarEn] = useState<{ mesa: string; hasta: number | null } | null>(null);
@@ -84,7 +86,8 @@ export function VistaPlano({
   const esAhora = hora === "" && ahoraMin !== null;
 
   function estadoMesa(mesa: string): { estado: Estado; r: PlanningReserva | null; hasta: number | null } {
-    const deLaMesa = data.reservas.filter((r) => r.opcion?.mesas.includes(mesa)).sort((a, b) => a.inicio - b.inicio);
+    // Mirando «ahora», los que ya se han ido no ocupan; en otra hora se ve lo que hubo
+    const deLaMesa = data.reservas.filter((r) => !(esAhora && r.terminada) && r.opcion?.mesas.includes(mesa)).sort((a, b) => a.inicio - b.inicio);
     const ahora = deLaMesa.find((r) => r.inicio <= t && t < r.inicio + r.duracion);
     if (ahora) {
       if (ahora.estado === "llegado") return { estado: "ocupada", r: ahora, hasta: null };
@@ -118,6 +121,8 @@ export function VistaPlano({
     return out;
   }
 
+  const pasados = esAhora ? [...data.reservas, ...data.grandes].filter((r) => r.estado === "llegado" && r.sobre > 0 && r.inicio + r.duracion > t) : [];
+
   const muestra = (clase: string) => <span className={`inline-block h-5 w-7 rounded-md border-2 align-middle ${clase}`} />;
 
   return (
@@ -144,6 +149,19 @@ export function VistaPlano({
         <span className="inline-flex items-center gap-2">{muestra(COLOR.ocupada)}Sentados</span>
       </div>
 
+      {pasados.length > 0 && (
+        <ul className="grid gap-2 md:grid-cols-2" aria-label="Se pasan de su hora">
+          {pasados.map((r) => (
+            <li key={r.id} className="rounded-xl border-2 border-tarde-fuerte bg-tarde-fondo p-2">
+              <button type="button" onClick={() => onAbrir(r)} className="block min-h-11 w-full text-left text-base text-tarde-texto">
+                <span className="font-bold">{r.opcion?.nombre ?? "Sin mesa"} · {r.nombre} ({r.personas})</span> · se pasan {duracionTexto(r.sobre)} <Pendiente r={r} />
+              </button>
+              <BotonesMesa r={r} acciones={acciones} />
+            </li>
+          ))}
+        </ul>
+      )}
+
       {PLANTAS.map((p) => (
         <section key={p.titulo}>
           <h2 className="mb-2 text-xl font-bold text-cdm-tinta">{p.titulo}</h2>
@@ -168,11 +186,22 @@ export function VistaPlano({
                 >
                   <span className={`font-bold leading-none ${grande ? "text-3xl" : "text-2xl"}`}>{nombreFicha(f.mesas)}</span>
                   {r && !libreDeVerdad && (
-                    <span className={`mt-1 line-clamp-2 font-bold leading-tight ${grande ? "text-base" : "text-sm"}`}>
-                      {r.nombre} · {r.personas} p
-                      <br />
-                      <span className="font-normal">
-                        {estado === "ocupada" ? `hasta ${hhmm(r.inicio + r.duracion)}` : estado === "tarde" ? `tarde · ${r.hora}` : `llega ${r.hora}`}
+                    <span className={`mt-1 w-full font-bold leading-tight ${grande ? "text-base" : "text-sm"}`}>
+                      <span className="line-clamp-2">
+                        {r.nombre} · {r.personas} p
+                      </span>
+                      <span className="block font-normal">
+                        {estado === "ocupada" ? (
+                          r.sobre > 0 && esAhora ? (
+                            <span className="rounded bg-tarde-fuerte px-1 font-bold text-white">se pasan {duracionTexto(r.sobre)}</span>
+                          ) : (
+                            `hasta ${hhmm(horaSalida(r))}`
+                          )
+                        ) : estado === "tarde" ? (
+                          `tarde · ${r.hora}`
+                        ) : (
+                          `llega ${r.hora}`
+                        )}
                       </span>
                     </span>
                   )}
@@ -206,11 +235,10 @@ export function VistaPlano({
           data={data}
           ahoraMin={ahoraMin}
           hasta={sentarEn.hasta}
-          pending={pending}
+          pending={acciones.ocupado}
           onCerrar={() => setSentarEn(null)}
-          onSentar={(personas) => {
-            onSentar([sentarEn.mesa], personas);
-            setSentarEn(null);
+          onSentar={async (personas) => {
+            if (await onSentar([sentarEn.mesa], personas)) setSentarEn(null);
           }}
         />
       )}

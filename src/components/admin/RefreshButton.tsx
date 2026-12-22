@@ -3,6 +3,7 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { RotateCw } from "lucide-react";
+import { hayConexion } from "./planning/conexion";
 
 /**
  * Botón «Actualizar» de la barra del panel.
@@ -19,9 +20,10 @@ export function RefreshButton() {
   const [spinning, setSpinning] = useState(false);
   const busy = pending || spinning;
 
-  function refresh() {
+  async function refresh() {
     setSpinning(true);
-    startTransition(() => router.refresh());
+    // Sin conexión no se refresca: Next acabaría en la página de error del navegador
+    if (await hayConexion()) startTransition(() => router.refresh());
     window.setTimeout(() => setSpinning(false), 700);
   }
 

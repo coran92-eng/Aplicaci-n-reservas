@@ -72,7 +72,8 @@
       "required": "Este campo es obligatorio"
     },
     "mes_anterior": "Mes anterior",
-    "mes_siguiente": "Mes siguiente"
+    "mes_siguiente": "Mes siguiente",
+    "aviso_cierre": "Ese día cerramos a {una, select, si {la} other {las}} {hora}."
   },
   "confirmation": {
     "title": "¡Reserva confirmada!",
@@ -85,12 +86,14 @@
     "people": "Personas",
     "name": "Nombre",
     "comments": "Comentarios",
-    "email_not_sent": "Email no enviado",
     "cancel_info": "¿Necesitas cancelar? Usa el enlace que hemos enviado a tu email.",
     "pending_info": "Los grupos grandes requieren confirmación manual. Recibirás un email con la respuesta en las próximas horas.",
     "address": "Cómo llegar",
     "back_home": "Volver al inicio",
-    "modify_link": "Modificar fecha o hora"
+    "modify_link": "Modificar fecha o hora",
+    "email_fail": "Tu reserva está confirmada, pero no hemos podido enviarte el email. Guarda esta página o llámanos al <tel>{telefono}</tel>.",
+    "email_fail_pending": "Hemos recibido tu solicitud, pero no hemos podido enviarte el email. Guarda esta página y, si no sabes de nosotros, llámanos al <tel>{telefono}</tel>.",
+    "cancel_link": "Cancelar reserva"
   },
   "modification": {
     "title": "Modificar reserva",

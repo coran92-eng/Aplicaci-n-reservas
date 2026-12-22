@@ -2,10 +2,15 @@
 
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
+import { hayConexion } from "./planning/conexion";
+
+const REINTENTO = 5000;
 
 /**
  * Refresca los datos del servidor (router.refresh) cada `intervalMs`.
  * - No recarga la página entera: mantiene scroll y estado del cliente.
+ * - Antes pregunta si hay conexión: sin ella no refresca (Next acabaría en la página de error del
+ *   navegador) y vuelve a preguntar cada 5 s y al volver la red.
  * - Pausa cuando la pestaña/tablet está en segundo plano.
  * - Refresca de inmediato al volver al primer plano.
  */
@@ -13,19 +18,38 @@ export function AutoRefresh({ intervalMs = 120000 }: { intervalMs?: number }) {
   const router = useRouter();
 
   useEffect(() => {
-    const tick = () => {
-      if (!document.hidden) router.refresh();
+    let turno: ReturnType<typeof setTimeout>;
+    let vivo = true;
+    let comprobando = false;
+    const luego = (ms: number) => {
+      clearTimeout(turno);
+      turno = setTimeout(comprobar, ms);
     };
-    const id = setInterval(tick, intervalMs);
+    async function comprobar() {
+      if (document.hidden) return luego(intervalMs);
+      if (comprobando) return;
+      comprobando = true;
+      const ok = await hayConexion();
+      comprobando = false;
+      if (!vivo) return;
+      if (ok) router.refresh();
+      luego(ok ? intervalMs : REINTENTO);
+    }
+    const alVolver = () => {
+      if (!document.hidden) void comprobar();
+    };
 
-    const onVisible = () => {
-      if (!document.hidden) router.refresh();
-    };
-    document.addEventListener("visibilitychange", onVisible);
+    luego(intervalMs);
+    document.addEventListener("visibilitychange", alVolver);
+    window.addEventListener("online", alVolver);
+    window.addEventListener("offline", alVolver);
 
     return () => {
-      clearInterval(id);
-      document.removeEventListener("visibilitychange", onVisible);
+      vivo = false;
+      clearTimeout(turno);
+      document.removeEventListener("visibilitychange", alVolver);
+      window.removeEventListener("online", alVolver);
+      window.removeEventListener("offline", alVolver);
     };
   }, [router, intervalMs]);
 

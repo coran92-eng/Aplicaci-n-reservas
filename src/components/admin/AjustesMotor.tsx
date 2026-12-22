@@ -13,8 +13,8 @@ type ClaveDuracion =
   | "duracion_noche_min";
 
 const CAMPOS: { clave: ClaveDuracion; label: string; desc: string }[] = [
-  { clave: "duracion_desayuno_min", label: "Desayuno", desc: "Reservas de 08:30 a 12:29" },
-  { clave: "duracion_comida_min", label: "Comida", desc: "De 12:30 a 16:29" },
+  { clave: "duracion_desayuno_min", label: "Desayuno", desc: "Reservas de 08:30 a 11:59" },
+  { clave: "duracion_comida_min", label: "Comida", desc: "De 12:00 a 16:29" },
   { clave: "duracion_tarde_min", label: "Tarde", desc: "De 16:30 a 18:59" },
   { clave: "duracion_cena_min", label: "Cena", desc: "De 19:00 a 23:45" },
   { clave: "duracion_noche_min", label: "Madrugada", desc: "De 00:00 a 00:45" },
@@ -23,12 +23,15 @@ const CAMPOS: { clave: ClaveDuracion; label: string; desc: string }[] = [
 export function AjustesMotor({
   bloqueoActivo,
   duraciones,
+  mesa7Desde,
 }: {
   bloqueoActivo: boolean;
+  mesa7Desde: number;
   duraciones: Record<ClaveDuracion, number>;
 }) {
   const [activo, setActivo] = useState(bloqueoActivo);
   const [vals, setVals] = useState(duraciones);
+  const [mesa7, setMesa7] = useState(mesa7Desde);
   const [guardado, setGuardado] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,7 +39,8 @@ export function AjustesMotor({
     setError(null);
     const r = await guardarAjusteMotor(clave, valor);
     if (!r.ok) {
-      setError(r.error === "valor" ? "Pon un número entre 15 y 600 minutos." : "No se pudo guardar. Vuelve a probar en un momento.");
+      const fueraDeRango = clave === "mesa7_desde" ? "Pon un número de personas entre 2 y 18." : "Pon un número entre 15 y 600 minutos.";
+      setError(r.error === "valor" ? fueraDeRango : "No se pudo guardar. Vuelve a probar en un momento.");
       return false;
     }
     setGuardado(clave);
@@ -104,7 +108,37 @@ export function AjustesMotor({
         </div>
       </div>
 
-      {error && <p className="text-sm text-red-700">{error}</p>}
+      <div className="flex items-center justify-between gap-3">
+        <div>
+          <label htmlFor="mesa7" className="font-medium text-gray-900">Mesa 7 entera desde N personas</label>
+          <p className="text-sm text-gray-500">
+            A partir de este número, el grupo va primero a la mesa 7 entera. Los más pequeños van antes a las otras mesas.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            id="mesa7"
+            type="number"
+            min={2}
+            max={18}
+            value={mesa7}
+            onChange={(e) => setMesa7(Number(e.target.value))}
+            className="w-20 rounded-lg border border-gray-200 px-2 py-1.5 text-sm text-right"
+          />
+          <button
+            type="button"
+            className="inline-flex items-center justify-center h-10 min-w-[84px] px-3 rounded-lg border border-gray-200 bg-white text-sm font-medium text-gray-900 hover:bg-gray-50"
+            onClick={() => {
+              if (!Number.isInteger(mesa7) || mesa7 < 2 || mesa7 > 18) { setError("Pon un número de personas entre 2 y 18."); return; }
+              guardar("mesa7_desde", mesa7);
+            }}
+          >
+            {guardado === "mesa7_desde" ? <Check className="h-4 w-4" /> : "Guardar"}
+          </button>
+        </div>
+      </div>
+
+      {error && <p className="text-sm text-red-700" role="alert">{error}</p>}
       <Link href="/admin/planning" className="inline-block text-sm underline">Ver el planning de hoy</Link>
     </div>
   );

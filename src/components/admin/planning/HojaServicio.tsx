@@ -1,10 +1,13 @@
 "use client";
 
 import { useState } from "react";
-import { Printer } from "lucide-react";
+import { ClipboardCheck, Printer } from "lucide-react";
 import type { PlanningData, PlanningReserva } from "@/components/admin/PlanningBoard";
 import { eur, paisDe, senalADescontar } from "@/lib/sala";
 import { FUENTE, avisosReserva, notasDe } from "./comun";
+import { Cerradas } from "./Cerradas";
+import { BOTON_SECUNDARIO } from "./ui";
+import type { Acciones } from "./useAcciones";
 
 const TURNOS = {
   todo: { label: "Todo el día", desde: 0, hasta: 24 * 60 * 2 },
@@ -14,7 +17,19 @@ const TURNOS = {
 export type Turno = keyof typeof TURNOS;
 
 /** Hoja para la reunión antes del servicio y para cocina. Se imprime tal cual. */
-export function HojaServicio({ data, fechaTexto, turnoInicial = "todo" }: { data: PlanningData; fechaTexto: string; turnoInicial?: Turno }) {
+export function HojaServicio({
+  data,
+  fechaTexto,
+  turnoInicial = "todo",
+  acciones,
+  onCerrarServicio,
+}: {
+  data: PlanningData;
+  fechaTexto: string;
+  turnoInicial?: Turno;
+  acciones: Acciones;
+  onCerrarServicio: () => void;
+}) {
   const [turno, setTurno] = useState<Turno>(turnoInicial);
   const { desde, hasta } = TURNOS[turno];
   const fueraDelTurno = [...data.reservas, ...data.grandes].filter((r) => r.fuente !== "walkin" && (r.inicio < desde || r.inicio >= hasta));
@@ -52,10 +67,16 @@ export function HojaServicio({ data, fechaTexto, turnoInicial = "todo" }: { data
             {TURNOS[k].label}
           </button>
         ))}
+        <span className="flex-1" />
+        {data.fecha <= data.hoy && (
+          <button type="button" onClick={onCerrarServicio} className={BOTON_SECUNDARIO}>
+            <ClipboardCheck className="h-5 w-5" aria-hidden="true" /> Cerrar servicio
+          </button>
+        )}
         <button
           type="button"
           onClick={() => window.print()}
-          className="ml-auto inline-flex min-h-11 items-center gap-2 rounded-xl bg-cdm-verde px-5 text-base font-bold text-cdm-crema hover:bg-cdm-verdeHover"
+          className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-cdm-verde px-5 text-base font-bold text-cdm-crema hover:bg-cdm-verdeHover"
         >
           <Printer className="h-5 w-5" aria-hidden="true" /> Imprimir
         </button>
@@ -78,6 +99,8 @@ export function HojaServicio({ data, fechaTexto, turnoInicial = "todo" }: { data
           </button>
         </p>
       )}
+
+      {data.nota && <p className="hidden text-sm font-bold print:block">Nota del día: {data.nota}</p>}
 
       <header className="hidden print:block">
         <p className="text-base font-bold">Corte de Manga · Hoja de servicio · {fechaTexto} · {TURNOS[turno].label}</p>
@@ -186,6 +209,8 @@ export function HojaServicio({ data, fechaTexto, turnoInicial = "todo" }: { data
           </tbody>
         </table>
       </section>
+
+      <Cerradas cerradas={data.cerradas} acciones={acciones} />
     </div>
   );
 }

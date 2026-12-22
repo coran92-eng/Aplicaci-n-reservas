@@ -15,8 +15,9 @@ import {
 import { requireAdmin, isAdmin } from "@/lib/require-admin";
 import { sendPushToAll } from "@/lib/push";
 import { sendConfirmationWhatsApp, sendPendingWhatsApp } from "@/lib/whatsapp";
-import { todayBarcelona, nowBarcelona, generateTimeSlots } from "@/lib/utils";
-import { cabeReserva, fijarMesaAlLlegar, horasConMesaDia } from "@/lib/motor-db";
+import { fechaServicioBarcelona, todayBarcelona, nowBarcelona, generateTimeSlots } from "@/lib/utils";
+import { avisarCambio, avisarCancelacion, emailReal, reiniciarAvisos } from "@/lib/avisos-cliente";
+import { anotarEmail, cabeReserva, dentroDeHorario, fijarMesaAlLlegar, guardarFila, horasConMesaDia, sigueCabiendo } from "@/lib/motor-db";
 import { headers } from "next/headers";
 import type {
   Reserva,
@@ -71,7 +72,7 @@ function getClientIp(): string {
 }
 
 export type CreateReservaResult =
-  | { ok: true; id: string; estado: string; cancelToken: string; emailSent?: boolean; emailError?: string }
+  | { ok: true; id: string; estado: string; cancelToken: string; emailSent?: boolean }
   | { ok: false; error: string; field?: string; dbError?: string };
 
 export async function createReserva(
@@ -152,10 +153,16 @@ export async function createReserva(
     return { ok: false, error: "franja_bloqueada", field: "hora" };
   }
 
+  // Solo las horas que se ofrecen, hasta una hora antes del cierre de ese día
+  if (!generateTimeSlots().includes(data.hora) || !dentroDeHorario(data.fecha, data.hora, config)) {
+    return { ok: false, error: "franja_bloqueada", field: "hora" };
+  }
+
   const esPendiente = data.personas > limiteGrupo;
 
   if (!esPendiente && topeActivo) {
-    const { data: ocupadas } = (await supabase
+    // Con la clave pública no se pueden leer reservas (saldrían 0): lo cuenta el servidor
+    const { data: ocupadas } = (await createServiceClient()
       .from("reservas")
       .select("personas")
       .eq("fecha", data.fecha)
@@ -200,19 +207,30 @@ export async function createReserva(
   };
   const origen = normalizaOrigen(data.origen);
 
+  // Se guarda con la clave del servidor: con la pública, cualquiera podría insertar reservas
+  // directamente en la base de datos (migración 019).
+  const servidor = createServiceClient();
   const filaConOrigen: Record<string, unknown> = origen ? { ...fila, origen } : fila;
-  let { error } = await supabase.from("reservas").insert(filaConOrigen);
+  let { error } = await servidor.from("reservas").insert(filaConOrigen);
   // Si falla con el origen (p. ej. la columna aún no existe: 012_origen.sql sin aplicar), se reserva igual sin él.
   // El origen nunca puede impedir una reserva.
   if (error && origen) {
     console.warn("Reserva sin origen (¿falta 012_origen.sql?):", error.code, error.message);
-    ({ error } = await supabase.from("reservas").insert(fila));
+    ({ error } = await servidor.from("reservas").insert(fila));
   }
 
   if (error) {
     console.error("Error inserting reserva:", JSON.stringify(error));
     const dbError = process.env.NODE_ENV !== "production" ? `${error.code}: ${error.message}` : undefined;
     return { ok: false, error: "generic", dbError };
+  }
+
+  // Dos clientes pueden pedir a la vez la última mesa y pasar los dos la comprobación de antes. Ya
+  // guardada, y antes de avisar a nadie, se mira otra vez: se queda quien entró primero.
+  if (!esPendiente && !(await sigueCabiendo(data.fecha, id))) {
+    const { error: errBorrar } = await servidor.from("reservas").delete().eq("id", id);
+    if (errBorrar) await servidor.from("reservas").update({ estado: "cancelada" }).eq("id", id);
+    return { ok: false, error: "franja_bloqueada", field: "hora" };
   }
 
   // Avisos en paralelo con el email al cliente. Se esperan antes de responder: en Vercel la función
@@ -345,20 +363,12 @@ export async function createReserva(
       email: emailData.email,
       error: err,
     });
-    try {
-      const serviceClient = createServiceClient();
-      await serviceClient
-        .from("reservas")
-        .update({ notas_internas: `[EMAIL_PENDIENTE] ${emailError}` })
-        .eq("id", id);
-    } catch {
-      // No bloquear si esto también falla
-    }
+    await anotarEmail(id, false, emailError);
   }
 
   await Promise.allSettled(background);
 
-  return { ok: true, id, estado: esPendiente ? "pendiente_aprobacion" : "confirmada", cancelToken, emailSent, emailError };
+  return { ok: true, id, estado: esPendiente ? "pendiente_aprobacion" : "confirmada", cancelToken, emailSent };
 }
 
 export async function updateReserva(
@@ -372,14 +382,16 @@ export async function updateReserva(
     hora?: string;
     personas?: number;
     notas_cliente?: string | null;
-  }
-): Promise<{ ok: boolean; error?: string }> {
+  },
+  /** Mandar al cliente los datos nuevos, si cambia el día, la hora o las personas */
+  avisar = false,
+): Promise<{ ok: boolean; error?: string; avisado?: boolean }> {
   await requireAdmin();
   const serviceClient = createServiceClient();
 
   const { data: current } = await serviceClient
     .from("reservas")
-    .select("fecha, hora")
+    .select("nombre, apellido, email, idioma, estado, cancel_token, fecha, hora, personas")
     .eq("id", id)
     .single();
   if (!current) return { ok: false, error: "not_found" };
@@ -415,40 +427,74 @@ export async function updateReserva(
   if (updates.hora) {
     payload.hora = updates.hora.length === 5 ? updates.hora + ":00" : updates.hora;
   }
-  const { error } = await serviceClient.from("reservas").update(payload).eq("id", id);
+  // Otro día: las mesas del día anterior no le sirven. Otra hora o más gente: se la vuelve a dar el motor
+  if (fechaChanged) Object.assign(payload, { mesas_fijadas: null, duracion_min: null });
+  const recolocar = fechaChanged || horaChanged || (updates.personas !== undefined && updates.personas !== current.personas);
+  if (fechaChanged || horaChanged) Object.assign(payload, reiniciarAvisos(newFecha));
+  const email = updates.email ?? current.email;
+  const escribir = avisar && recolocar && current.estado === "confirmada" && emailReal(email);
+  const token = escribir ? randomUUID() : current.cancel_token;
+  if (escribir) payload.cancel_token = token;
+  const { error } = await guardarFila("reservas", id, payload, { con018: recolocar ? { mesas_previstas: null } : {} });
   if (error) {
     console.error("Error updating reserva:", error);
-    return { ok: false, error: String(error) };
+    return { ok: false, error };
   }
+  const avisado =
+    escribir &&
+    (await avisarCambio(
+      {
+        id,
+        nombre: updates.nombre ?? current.nombre,
+        apellido: updates.apellido ?? current.apellido,
+        email,
+        fecha: newFecha,
+        hora: newHora,
+        personas: updates.personas ?? current.personas,
+        idioma: current.idioma,
+      },
+      token,
+      current.cancel_token,
+    ));
   revalidatePath("/admin", "layout");
-  return { ok: true };
+  return { ok: true, avisado };
 }
 
 export async function updateEstadoReserva(
   id: string,
-  estado: Reserva["estado"]
-): Promise<{ ok: boolean; error?: string }> {
+  estado: Reserva["estado"],
+  /** Al cancelar: mandar al cliente el email de cancelación */
+  avisar = false,
+): Promise<{ ok: boolean; error?: string; avisado?: boolean }> {
   await requireAdmin();
-  const serviceClient = createServiceClient();
 
-  const { data: updated, error } = await serviceClient
-    .from("reservas")
-    .update({ estado })
-    .eq("id", id)
-    .neq("estado", "cancelada")
-    .neq("estado", "rechazada")
-    .select("id");
+  // Al volver a «confirmada» se olvida si se había marcado «Se han ido»
+  const vuelve = estado === "confirmada";
+  const { n, error } = await guardarFila("reservas", id, vuelve ? { estado, duracion_min: null } : { estado }, {
+    estados: ["confirmada", "pendiente_aprobacion", "llegado", "no_show"],
+    con018: vuelve ? { salida_at: null } : {},
+  });
 
   if (error) {
     console.error("Error updating estado:", error);
-    return { ok: false, error: String(error) };
+    return { ok: false, error };
   }
   // 0 filas = la reserva estaba cancelada/rechazada: antes se devolvía ok y la UI mentía.
-  if (!updated || updated.length === 0) return { ok: false, error: "estado_cerrado" };
+  if (n === 0) return { ok: false, error: "estado_cerrado" };
   if (estado === "llegado") await fijarMesaAlLlegar("reservas", id);
 
+  let avisado = false;
+  if (estado === "cancelada" && avisar) {
+    const { data: r } = await createServiceClient()
+      .from("reservas")
+      .select("id, nombre, apellido, email, idioma, cancel_token, fecha, hora, personas")
+      .eq("id", id)
+      .single();
+    if (r && emailReal(r.email) && r.fecha >= fechaServicioBarcelona()) avisado = await avisarCancelacion(r, r.cancel_token);
+  }
+
   revalidatePath("/admin", "layout");
-  return { ok: true };
+  return { ok: true, avisado };
 }
 
 export async function reactivarReserva(
@@ -477,11 +523,8 @@ export async function reactivarReserva(
     .eq("fecha", reserva.fecha).eq("hora", reserva.hora).maybeSingle();
   if (franja) return { ok: false, error: "franja_bloqueada" };
 
-  const { error } = await serviceClient
-    .from("reservas")
-    .update({ estado: "confirmada" })
-    .eq("id", id);
-  if (error) return { ok: false, error: String(error) };
+  const { error } = await guardarFila("reservas", id, { estado: "confirmada", duracion_min: null }, { con018: { salida_at: null } });
+  if (error) return { ok: false, error };
 
   revalidatePath("/admin", "layout");
   return { ok: true };
@@ -606,8 +649,10 @@ export async function approveReserva(
       cancel_token: reserva.cancel_token,
       idioma: reserva.idioma,
     });
+    await anotarEmail(id, true);
   } catch (err) {
     console.error("[EMAIL_FAILED] Approve email failed:", err);
+    await anotarEmail(id, false, "No le llegó el email de reserva aprobada");
   }
 
   revalidatePath("/admin", "layout");
@@ -671,6 +716,7 @@ export async function createWalkin(data: {
   const cancelToken = randomUUID();
   const [wfy, wfm, wfd] = data.fecha.split("-").map(Number);
   const walkinTokenExpiry = new Date(Date.UTC(wfy, wfm - 1, wfd + 7)).toISOString();
+  const llega = data.fecha <= fechaServicioBarcelona();
 
   const { error } = await serviceClient.from("reservas").insert({
     id,
@@ -683,7 +729,8 @@ export async function createWalkin(data: {
     fecha: data.fecha,
     hora: data.hora.length === 5 ? data.hora + ":00" : data.hora,
     personas: data.personas,
-    estado: "llegado" as const,
+    // Con fecha de otro día aún no ha llegado nadie: queda como reserva esperada
+    estado: llega ? ("llegado" as const) : ("confirmada" as const),
     notas_cliente: data.notas_cliente || null,
     idioma: "es" as const,
   });
@@ -692,6 +739,8 @@ export async function createWalkin(data: {
     console.error("Error creating walkin:", error);
     return { ok: false, error: String(error) };
   }
+  // Ya están sentados: se quedan en la mesa que les toca y el motor no los mueve
+  if (llega) await fijarMesaAlLlegar("reservas", id);
 
   // Upsert cliente si hay email real
   if (data.email) {
@@ -726,7 +775,15 @@ export async function getPendingCount(): Promise<number> {
   return count ?? 0;
 }
 
-export type ModificarReservaResult = { ok: true; newToken: string; reservaId: string } | { ok: false; error: string };
+/** Para el formulario de modificar: horas de ese día con mesa para su grupo, sin contar su propia reserva (null = no se sabe). */
+export async function getHorasParaModificar(token: string, fecha: string): Promise<string[] | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(token) || !/^\d{4}-\d{2}-\d{2}$/.test(fecha)) return null;
+  const { data } = await createServiceClient().from("reservas").select("id, personas").eq("cancel_token", token).eq("estado", "confirmada").maybeSingle();
+  const r = data as { id: string; personas: number } | null;
+  return r ? horasConMesaDia(fecha, r.personas, undefined, r.id) : null;
+}
+
+export type ModificarReservaResult = { ok: true; newToken: string; reservaId: string; emailSent: boolean } | { ok: false; error: string };
 
 export async function modificarReserva(
   token: string,
@@ -765,6 +822,7 @@ export async function modificarReserva(
     .select("clave, valor")) as { data: Configuracion[] | null };
   const config: Record<string, unknown> = {};
   for (const row of configRows ?? []) config[row.clave] = row.valor;
+  if (!dentroDeHorario(updates.fecha, horaHHMM, config)) return { ok: false, error: "franja_bloqueada" };
   const antelacionMax = (config.antelacion_maxima_dias as number) ?? 90;
   const maxDate = new Date(today);
   maxDate.setDate(maxDate.getDate() + antelacionMax);
@@ -809,15 +867,37 @@ export async function modificarReserva(
   const [fy, fm, fd] = updates.fecha.split("-").map(Number);
   const newExpiry = new Date(Date.UTC(fy, fm - 1, fd + 7)).toISOString();
 
-  const { error } = await serviceClient
-    .from("reservas")
+  const cambios: Record<string, unknown> = {
+    fecha: updates.fecha,
+    hora,
+    cancel_token: newToken,
+    cancel_token_expires_at: newExpiry,
     // nueva fecha u hora: vuelve a tocar recordatorio y reconfirmación
-    .update({ fecha: updates.fecha, hora, cancel_token: newToken, cancel_token_expires_at: newExpiry, recordatorio_enviado: false, reconfirmado: false })
-    .eq("cancel_token", token);
+    recordatorio_enviado: false,
+    reconfirmado: false,
+  };
+  // Las mesas puestas a mano eran para el día que tenía
+  if (updates.fecha !== reserva.fecha) Object.assign(cambios, { mesas_fijadas: null, duracion_min: null });
+  const { n, error } = await guardarFila("reservas", reserva.id, cambios, {
+    estados: ["confirmada"],
+    con018: { mesas_previstas: null },
+    token,
+  });
 
   if (error) return { ok: false, error: "generic" };
+  // La han cancelado o cambiado mientras tanto
+  if (n === 0) return { ok: false, error: "cannot_modify" };
+
+  // Otro cliente puede haber cogido la última mesa en ese mismo momento: si ya no cabe, vuelve a su hora de antes
+  if ((await cabeReserva(updates.fecha, horaHHMM, reserva.personas, reserva.id)) === false) {
+    const antes: Record<string, unknown> = {};
+    for (const c of Object.keys(cambios)) antes[c] = (reserva as Record<string, unknown>)[c];
+    await guardarFila("reservas", reserva.id, antes, { token: newToken });
+    return { ok: false, error: "franja_bloqueada" };
+  }
 
   // Email al cliente con los datos nuevos y aviso al bar (se esperan: en Vercel lo pendiente puede perderse)
+  let emailSent = true;
   await Promise.allSettled([
     sendConfirmationEmail({
       id: reserva.id,
@@ -829,7 +909,13 @@ export async function modificarReserva(
       personas: reserva.personas,
       cancel_token: newToken,
       idioma: reserva.idioma,
-    }, { cambio: true }).catch(console.error),
+    }, { cambio: true })
+      .then(() => anotarEmail(reserva.id, true))
+      .catch(async (err) => {
+        emailSent = false;
+        console.error("[EMAIL_FAILED] Cambio del cliente:", err);
+        await anotarEmail(reserva.id, false, "No le llegó el email con el cambio");
+      }),
     sendAdminNotification({
       tipo: "modificacion",
       antes: { fecha: reserva.fecha, hora: reserva.hora },
@@ -844,7 +930,7 @@ export async function modificarReserva(
     }).catch(console.error),
   ]);
 
-  return { ok: true, newToken, reservaId: reserva.id };
+  return { ok: true, newToken, reservaId: reserva.id, emailSent };
 }
 
 // Returns total confirmed persons per date for a date range (for availability dots)
@@ -901,7 +987,7 @@ export async function getAvailableSlots(
   const nowMins = fecha === today ? now.getHours() * 60 + now.getMinutes() : -1;
 
   const libres = generateTimeSlots().filter((slot) => {
-    if (blocked.has(slot)) return false;
+    if (blocked.has(slot) || !dentroDeHorario(fecha, slot, config)) return false;
     const [hh, mm] = slot.split(":").map(Number);
     if (nowMins >= 0 && hh !== 0 && hh * 60 + mm - nowMins < 15) return false;
     if (topeActivo) {

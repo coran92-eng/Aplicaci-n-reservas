@@ -39,7 +39,7 @@ export function SentarRapido({
 
   return (
     <div className="fixed inset-0 z-[60] flex items-end sm:items-center justify-center bg-cdm-tinta/50" onClick={onCerrar}>
-      <div className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
+      <div role="dialog" className="w-full sm:max-w-sm rounded-t-3xl sm:rounded-3xl bg-white shadow-2xl" onClick={(e) => e.stopPropagation()}>
         <div className="flex items-start justify-between rounded-t-3xl border-b-2 border-libre-borde bg-libre-fondo px-5 py-4">
           <div>
             <p className="text-2xl font-bold text-libre-texto">{etiquetaMesa(mesa)}</p>

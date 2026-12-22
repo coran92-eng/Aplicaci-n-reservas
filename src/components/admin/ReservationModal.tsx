@@ -41,6 +41,15 @@ interface Props {
   onUpdate: (id: string, updates: Partial<Reserva>) => void;
 }
 
+function CasillaAvisar({ valor, onCambiar }: { valor: boolean; onCambiar: (v: boolean) => void }) {
+  return (
+    <label className="flex min-h-11 cursor-pointer items-center gap-2 text-sm text-gray-700">
+      <input type="checkbox" checked={valor} onChange={(e) => onCambiar(e.target.checked)} className="h-5 w-5 accent-gray-900" />
+      Avisar al cliente por email
+    </label>
+  );
+}
+
 export function ReservationModal({ reserva, onClose, onUpdate }: Props) {
   const router = useRouter();
   const [notas, setNotas] = useState(reserva.notas_internas ?? "");
@@ -65,6 +74,14 @@ export function ReservationModal({ reserva, onClose, onUpdate }: Props) {
   const [editError, setEditError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
 
+  // Email al cliente al cancelar o cambiar: marcado de serie, se puede quitar
+  const [avisar, setAvisar] = useState(true);
+  const [aviso, setAviso] = useState<string | null>(null);
+  const conEmail = !reserva.email.endsWith("@internal.local") && reserva.fecha >= todayBarcelona();
+  const tocaCliente =
+    editData.fecha !== reserva.fecha || editData.hora !== reserva.hora.slice(0, 5) || Number(editData.personas) !== reserva.personas;
+  const avisarCambioCliente = avisar && conEmail && tocaCliente && reserva.estado === "confirmada";
+
   const whatsappNumber = reserva.telefono.replace(/\D/g, "");
   const whatsappUrl = `https://wa.me/${whatsappNumber}`;
   const isClosed = reserva.estado === "cancelada" || reserva.estado === "rechazada";
@@ -77,8 +94,12 @@ export function ReservationModal({ reserva, onClose, onUpdate }: Props) {
   async function handleEstado(estado: Reserva["estado"]) {
     setLoading(estado);
     setActionError(null);
-    const result = await updateEstadoReserva(reserva.id, estado);
-    if (result.ok) onUpdate(reserva.id, { estado });
+    const escribir = estado === "cancelada" && avisar && conEmail;
+    const result = await updateEstadoReserva(reserva.id, estado, escribir);
+    if (result.ok) {
+      onUpdate(reserva.id, { estado });
+      if (escribir) setAviso(result.avisado ? "Cancelada. Le hemos avisado por email." : "Cancelada, pero el email no ha salido: llámale.");
+    }
     else fail(result.error);
     setLoading(null);
     setConfirmCancel(false);
@@ -105,8 +126,9 @@ export function ReservationModal({ reserva, onClose, onUpdate }: Props) {
       fecha: editData.fecha,
       hora: editData.hora,
       notas_cliente: editData.notas_cliente.trim() || null,
-    });
+    }, avisarCambioCliente);
     if (result.ok) {
+      if (avisarCambioCliente) setAviso(result.avisado ? "Guardada. Le hemos avisado por email." : "Guardada, pero el email no ha salido: llámale.");
       onUpdate(reserva.id, {
         nombre: editData.nombre.trim(),
         apellido: editData.apellido.trim(),
@@ -156,7 +178,7 @@ export function ReservationModal({ reserva, onClose, onUpdate }: Props) {
   const status = STATUS_CONFIG[reserva.estado] ?? STATUS_CONFIG.confirmada;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end lg:items-center justify-center lg:bg-black/40 bg-white text-gray-900">
+    <div className="fixed inset-0 z-[60] flex items-end lg:items-center justify-center lg:bg-black/40 bg-white text-gray-900">
     <div className="w-full lg:max-w-2xl lg:rounded-2xl lg:shadow-2xl lg:max-h-[90vh] bg-white text-gray-900 flex flex-col overflow-hidden">
       {/* Header */}
       <div className="flex items-center gap-3 px-4 py-3 border-b border-gray-200 bg-white">
@@ -275,6 +297,9 @@ export function ReservationModal({ reserva, onClose, onUpdate }: Props) {
               />
             </div>
 
+            {tocaCliente && conEmail && reserva.estado === "confirmada" && (
+              <CasillaAvisar valor={avisar} onCambiar={setAvisar} />
+            )}
             {editError && <p className="text-sm text-red-600">{editError}</p>}
           </div>
         ) : (
@@ -383,6 +408,9 @@ export function ReservationModal({ reserva, onClose, onUpdate }: Props) {
 
       {/* Action buttons */}
       <div className="p-4 border-t border-gray-200 space-y-3 bg-white">
+        {aviso && !isEditing && (
+          <p className="text-sm text-gray-800 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2" role="status">{aviso}</p>
+        )}
         {actionError && !isEditing && (
           <p className="text-sm text-red-600 bg-red-50 border border-red-200 rounded-lg px-3 py-2">{actionError}</p>
         )}
@@ -489,6 +517,7 @@ export function ReservationModal({ reserva, onClose, onUpdate }: Props) {
                   {loading === "no_show" ? "..." : "No show"}
                 </Button>
               )}
+              {confirmCancel && conEmail && <CasillaAvisar valor={avisar} onCambiar={setAvisar} />}
               {confirmCancel ? (
                 <div className="flex gap-2">
                   <Button

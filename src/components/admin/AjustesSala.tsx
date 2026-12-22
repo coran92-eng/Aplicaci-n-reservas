@@ -18,8 +18,8 @@ export function AjustesSala({ hayPin, falta017 }: { hayPin: boolean; falta017: b
   }
 
   function guardar() {
-    if (!/^\d{4,8}$/.test(pin)) {
-      setMsg("El PIN tiene que tener de 4 a 8 números (mejor 6).");
+    if (!/^\d{6,8}$/.test(pin)) {
+      setMsg("El PIN nuevo tiene que tener de 6 a 8 números.");
       return;
     }
     start(async () => {
@@ -45,12 +45,13 @@ export function AjustesSala({ hayPin, falta017 }: { hayPin: boolean; falta017: b
       <p className="text-sm">
         Estado: <span className={hayPin ? "font-medium text-emerald-700" : "font-medium text-amber-700"}>{hayPin ? "PIN puesto" : "sin PIN"}</span>
       </p>
+      <p className="text-sm text-gray-700">Mejor de 6 cifras o más. Si el vuestro tiene 4, cámbialo.</p>
       <div className="flex gap-2">
         <input
           type="password"
           inputMode="numeric"
           autoComplete="new-password"
-          placeholder={hayPin ? "PIN nuevo (4–8 números)" : "PIN (4–8 números)"}
+          placeholder={hayPin ? "PIN nuevo (6–8 números)" : "PIN (6–8 números)"}
           value={pin}
           onChange={(e) => setPin(e.target.value.replace(/\D/g, "").slice(0, 8))}
           className="flex-1 rounded-lg border border-gray-200 px-3 py-2 text-sm"

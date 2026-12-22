@@ -1,67 +1,91 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Search, X } from "lucide-react";
-import type { PlanningReserva } from "@/components/admin/PlanningBoard";
-import { sinAcentos } from "@/lib/sala";
+import { buscarReservas, type ReservaEncontrada } from "@/actions/motor";
+import type { PlanningData } from "@/components/admin/PlanningBoard";
+import { coincideBusqueda } from "@/lib/sala";
+import { FUENTE } from "./comun";
+import { llamar } from "./conexion";
 
-/** «Venimos a nombre de Kim»: tres letras y sale su reserva para abrirla y marcarla. */
-export function Buscador({ reservas, onAbrir }: { reservas: PlanningReserva[]; onAbrir: (r: PlanningReserva) => void }) {
+const ESTADOS: Record<string, string> = {
+  confirmada: "Confirmada",
+  llegado: "Ha llegado",
+  pendiente_aprobacion: "Por validar",
+  cancelada: "Cancelada",
+  no_show: "No vino",
+};
+
+const fechaCorta = (f: string) => {
+  const [y, m, d] = f.split("-").map(Number);
+  return new Date(Date.UTC(y, m - 1, d, 12)).toLocaleDateString("es-ES", { weekday: "short", day: "numeric", month: "short", timeZone: "UTC" });
+};
+
+/** «Venimos a nombre de Kim»: busca en todos los días y canales, y al tocar abre ese día con su ficha. */
+export function Buscador({ data, onAbrir }: { data: PlanningData; onAbrir: (fecha: string, id: string) => void }) {
   const [q, setQ] = useState("");
-  const texto = sinAcentos(q.trim());
-  const digitos = q.replace(/\D/g, "");
-  const resultados =
-    texto.length < 2
-      ? []
-      : reservas
-          .filter((r) => {
-            if (sinAcentos(r.nombre).includes(texto)) return true;
-            return digitos.length >= 3 && (r.telefono ?? "").replace(/\D/g, "").includes(digitos);
-          })
-          .sort((a, b) => a.inicio - b.inicio)
-          .slice(0, 8);
+  const [res, setRes] = useState<{ q: string; lista: ReservaEncontrada[]; soloDia: boolean } | null>(null);
+  const texto = q.trim();
 
-  function abrir(r: PlanningReserva) {
+  useEffect(() => {
+    if (texto.length < 2) return setRes(null);
+    let vigente = true;
+    const t = setTimeout(async () => {
+      const l = await llamar(() => buscarReservas(texto));
+      if (!vigente || l.tipo === "sesion") return;
+      if (l.tipo === "ok") return setRes({ q: texto, lista: l.res, soloDia: false });
+      // Sin conexión se puede seguir buscando entre las de este día, que ya están en el iPad
+      const delDia = [...data.reservas, ...data.grandes, ...data.cerradas]
+        .filter((r) => coincideBusqueda(texto, r.nombre, r.telefono))
+        .map((r) => ({ id: r.id, tipo: r.tipo, fuente: r.fuente, nombre: r.nombre, fecha: data.fecha, hora: r.hora, personas: r.personas, estado: r.estado, telefono: r.telefono }));
+      setRes({ q: texto, lista: delDia, soloDia: true });
+    }, 300);
+    return () => {
+      vigente = false;
+      clearTimeout(t);
+    };
+    // Solo al cambiar lo escrito: un refresco del día no tiene que relanzar la búsqueda
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [texto]);
+
+  function abrir(r: ReservaEncontrada) {
     setQ("");
-    onAbrir(r);
+    onAbrir(r.fecha, r.id);
   }
 
   return (
-    <div className="relative w-full sm:w-64">
-      <Search className="pointer-events-none absolute left-3.5 top-1/2 h-5 w-5 -translate-y-1/2 text-cdm-gris" aria-hidden="true" />
+    <div className="relative min-w-40 flex-1">
+      <Search className="pointer-events-none absolute left-3 top-1/2 h-5 w-5 -translate-y-1/2 text-cdm-gris" aria-hidden="true" />
       <input
         type="search"
         value={q}
         onChange={(e) => setQ(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === "Enter" && resultados[0]) abrir(resultados[0]);
-          if (e.key === "Escape") setQ("");
-        }}
-        placeholder="Nombre o teléfono"
-        aria-label="Buscar una reserva de este día"
-        className="h-12 w-full rounded-xl border-2 border-cdm-linea bg-white pl-11 pr-11 text-base text-cdm-tinta placeholder:text-cdm-gris/80 focus:border-cdm-verde focus:outline-none"
+        onKeyDown={(e) => e.key === "Escape" && setQ("")}
+        placeholder="Buscar"
+        aria-label="Buscar una reserva"
+        autoComplete="off"
+        className="h-12 w-full rounded-xl border-2 border-cdm-linea bg-white pl-10 pr-11 text-base text-cdm-tinta placeholder:text-cdm-gris/80 focus:border-cdm-verde focus:outline-none [&::-webkit-search-cancel-button]:hidden"
       />
       {q && (
-        <button type="button" onClick={() => setQ("")} className="absolute right-1 top-1/2 flex h-10 w-10 -translate-y-1/2 items-center justify-center text-cdm-gris" aria-label="Borrar búsqueda">
+        <button type="button" onClick={() => setQ("")} className="absolute right-0.5 top-1/2 flex h-11 w-11 -translate-y-1/2 items-center justify-center text-cdm-gris" aria-label="Borrar búsqueda">
           <X className="h-5 w-5" />
         </button>
       )}
       {texto.length >= 2 && (
-        <ul className="absolute left-0 right-0 top-14 z-30 max-h-96 overflow-y-auto rounded-2xl border-2 border-cdm-linea bg-white shadow-xl">
-          {resultados.length === 0 ? (
-            <li className="px-4 py-4 text-base text-cdm-gris">Nadie con ese nombre este día.</li>
+        <ul className="absolute right-0 top-14 z-40 max-h-[60vh] w-[min(92vw,460px)] overflow-y-auto rounded-2xl border-2 border-cdm-linea bg-white shadow-xl" data-resultados>
+          {res?.soloDia && <li className="bg-llega-fondo px-4 py-2 text-base font-bold text-llega-texto">Sin conexión: solo busco en este día.</li>}
+          {!res || res.q !== texto ? (
+            <li className="px-4 py-4 text-base text-cdm-gris">Buscando…</li>
+          ) : res.lista.length === 0 ? (
+            <li className="px-4 py-4 text-base text-cdm-gris">No hay nadie con eso.</li>
           ) : (
-            resultados.map((r) => (
+            res.lista.map((r) => (
               <li key={r.id}>
-                <button type="button" onClick={() => abrir(r)} className="flex min-h-14 w-full items-center justify-between gap-2 border-b border-cdm-linea/60 px-4 py-2.5 text-left hover:bg-cdm-crema">
-                  <span className="min-w-0">
-                    <span className="text-base font-bold text-cdm-tinta">{r.hora}</span> <span className="truncate text-base font-bold text-cdm-tinta">{r.nombre}</span>
-                    <span className="block text-sm text-cdm-gris">
-                      {r.personas} p · {r.opcion ? r.opcion.nombre : "sin mesa"}
-                      {r.estado === "llegado" ? " · ya ha llegado" : ""}
-                    </span>
+                <button type="button" onClick={() => abrir(r)} className="flex min-h-14 w-full flex-col border-b border-cdm-linea/60 px-4 py-2 text-left hover:bg-cdm-crema">
+                  <span className="w-full truncate text-base font-bold text-cdm-tinta">{r.nombre}</span>
+                  <span className="text-base text-cdm-gris">
+                    <span className={r.fecha === data.hoy ? "font-bold text-cdm-cobre" : ""}>{r.fecha === data.hoy ? "Hoy" : fechaCorta(r.fecha)}</span> · {r.hora} · {r.personas} p · {FUENTE[r.fuente]} · {ESTADOS[r.estado] ?? r.estado}
                   </span>
-                  <span className="shrink-0 rounded-lg border-2 border-cdm-linea px-2 py-1 text-sm font-bold text-cdm-tinta">Abrir</span>
                 </button>
               </li>
             ))

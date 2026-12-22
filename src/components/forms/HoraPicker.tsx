@@ -2,6 +2,8 @@
 
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import { useTranslations } from "next-intl";
+import { avisoCierre, textoCierre, type Cierres } from "@/lib/horario";
+import { duracionPorHora, type Duraciones } from "@/lib/motor";
 
 /**
  * libre: se puede reservar · lleno: el motor no encuentra mesa para ese grupo ·
@@ -27,7 +29,7 @@ export function momentoDeHora(hora: string): Momento {
 const PREFERENCIA: Momento[] = ["noche", "tarde", "manana"];
 
 interface Props {
-  /** Todas las horas del día, en orden (generateTimeSlots) */
+  /** Las horas reservables de ese día, en orden (cada día cierra a una hora) */
   horas: string[];
   estado: (hora: string) => EstadoHora;
   seleccion: string | null;
@@ -161,5 +163,18 @@ export function HoraPicker({ horas, estado, seleccion, onSelect, momento, onMome
         </div>
       )}
     </div>
+  );
+}
+
+/** Si la mesa no puede estar el rato normal antes de cerrar, se dice al elegir la hora. */
+export function AvisoCierre({ fecha, hora, cierres, duraciones }: { fecha: string; hora: string; cierres: Cierres; duraciones: Duraciones }) {
+  const t = useTranslations("form");
+  const cierre = avisoCierre(fecha, hora, duracionPorHora(hora, duraciones), cierres);
+  if (!cierre) return null;
+  const { hora: cuando, una } = textoCierre(cierre);
+  return (
+    <p className="cdm-note" role="status" style={{ marginTop: 12 }}>
+      {t("aviso_cierre", { hora: cuando, una: una ? "si" : "no" })}
+    </p>
   );
 }

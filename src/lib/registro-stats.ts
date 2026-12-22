@@ -1,4 +1,4 @@
-import type { Reserva } from "./supabase/types";
+import { CANAL_LABEL, type Apunte } from "./canales";
 import { countryFromPhone } from "./phone-country";
 import { addDaysToDate } from "./utils";
 import { etiquetaOrigen } from "./origen";
@@ -11,7 +11,7 @@ const ACCEPTED_ESTADOS = new Set(["confirmada", "llegado", "no_show", "cancelada
 const WEEKDAYS = ["lunes", "martes", "miércoles", "jueves", "viernes", "sábado", "domingo"];
 
 /** Reservas de prueba internas — se excluyen de las estadísticas. */
-export function isTestReserva(r: Pick<Reserva, "nombre" | "apellido">): boolean {
+export function isTestReserva(r: Pick<Apunte, "nombre" | "apellido">): boolean {
   const s = `${r.nombre ?? ""} ${r.apellido ?? ""}`.toLowerCase();
   return s.includes("coran") || s.includes("prueba");
 }
@@ -42,6 +42,10 @@ export interface RegistroStats {
   diaFuerte: { nombre: string; reservas: number } | null;
   cancelacionPct: number | null;
   excluidasPrueba: number;
+  /** Visitas sin reserva: se cuentan aparte, no son reservas */
+  sinReserva: { hoy: Metric; semana: Metric; mes: Metric };
+  /** Reservas de los últimos 30 días por canal */
+  canales: { label: string; reservas: number }[];
   /** Reservas creadas en la ventana de captación por origen (?src=). null = aún no hay datos de origen. */
   origenes: { label: string; reservas: number }[] | null;
 }
@@ -56,7 +60,7 @@ function pad(n: number): string {
   return String(n).padStart(2, "0");
 }
 
-function sumMetric(rows: Reserva[], from: string, to: string): Metric {
+function sumMetric(rows: Apunte[], from: string, to: string): Metric {
   let reservas = 0;
   let comensales = 0;
   for (const r of rows) {
@@ -69,7 +73,7 @@ function sumMetric(rows: Reserva[], from: string, to: string): Metric {
 }
 
 function block(
-  rows: Reserva[],
+  rows: Apunte[],
   curFrom: string,
   curTo: string,
   prevFrom: string,
@@ -91,8 +95,8 @@ function madridDate(iso: string): string {
 }
 
 export interface StatsParams {
-  fechaRows: Reserva[]; // ventana por día de servicio (incluye canceladas/no-show)
-  createdRows: Reserva[]; // ventana por fecha de creación
+  fechaRows: Apunte[]; // ventana por día de servicio (incluye canceladas/no-show)
+  createdRows: Apunte[]; // ventana por fecha de creación
   today: string; // YYYY-MM-DD hora Barcelona
   topePorFranja: number; // aforo por franja (para ocupación)
 }
@@ -100,7 +104,11 @@ export interface StatsParams {
 /**
  * Calcula todas las estadísticas del registro.
  */
-export function computeStats({ fechaRows, createdRows, today, topePorFranja }: StatsParams): RegistroStats {
+export function computeStats({ fechaRows: todasFecha, createdRows: todasCreadas, today, topePorFranja }: StatsParams): RegistroStats {
+  // Todo se calcula sobre reservas de verdad: los «sin reserva» van aparte
+  const fechaRows = todasFecha.filter((r) => r.canal !== "sin_reserva");
+  const createdRows = todasCreadas.filter((r) => r.canal !== "sin_reserva");
+  const visitas = todasFecha.filter((r) => r.canal === "sin_reserva" && !EXCLUDED_ESTADOS.has(r.estado) && !isTestReserva(r));
   const excluidasPrueba = fechaRows.filter(isTestReserva).length;
 
   // Reservas reales (no canceladas/rechazadas ni pruebas) — para volumen
@@ -126,6 +134,23 @@ export function computeStats({ fechaRows, createdRows, today, topePorFranja }: S
   const semana = block(rows, monday, today, mondayPrev, todayPrev);
   const mes = block(rows, monthStart, today, lastMonthStart, lastMonthSameDay);
   const proximos7 = sumMetric(rows, addDaysToDate(today, 1), addDaysToDate(today, 7));
+
+  const sinReserva = {
+    hoy: sumMetric(visitas, today, today),
+    semana: sumMetric(visitas, monday, today),
+    mes: sumMetric(visitas, monthStart, today),
+  };
+
+  // ── Reservas por canal (últimos 30 días por día de servicio) ─
+  const porCanal = new Map<string, number>();
+  const desde30 = addDaysToDate(today, -29);
+  for (const r of rows) {
+    if (r.fecha < desde30 || r.fecha > today) continue;
+    porCanal.set(CANAL_LABEL[r.canal], (porCanal.get(CANAL_LABEL[r.canal]) ?? 0) + 1);
+  }
+  const canales = Array.from(porCanal.entries())
+    .map(([label, reservas]) => ({ label, reservas }))
+    .sort((a, b) => b.reservas - a.reservas);
 
   // ── Grupo medio (esta semana) ─────────────────────────
   const grupoMedio =
@@ -158,7 +183,8 @@ export function computeStats({ fechaRows, createdRows, today, topePorFranja }: S
   const porDia = new Array(7).fill(0);
   for (const r of rows) {
     const hour = parseInt((r.hora ?? "00").slice(0, 2), 10);
-    if (hour < 17) comida += 1;
+    // las 00:xx–05:xx son la madrugada: noche, no comida
+    if (hour >= 6 && hour < 17) comida += 1;
     else cena += 1;
     const [ry, rm, rd] = r.fecha.split("-").map(Number);
     const wd = (new Date(ry, rm - 1, rd).getDay() + 6) % 7;
@@ -178,7 +204,8 @@ export function computeStats({ fechaRows, createdRows, today, topePorFranja }: S
 
   // ── Ocupación de hoy (aforo estimado = tope × 6 franjas/día) ─
   const aforoDia = topePorFranja * 6;
-  const comensalesHoy = sumMetric(rows, today, today).comensales;
+  // los «sin reserva» no son reservas, pero sí ocupan sitio
+  const comensalesHoy = sumMetric(rows, today, today).comensales + sinReserva.hoy.comensales;
   const ocupacionHoyPct = aforoDia > 0 ? Math.round((comensalesHoy / aforoDia) * 100) : null;
 
   // ── Cancelación / no-show (últimos 30 días por día de servicio) ─
@@ -212,7 +239,7 @@ export function computeStats({ fechaRows, createdRows, today, topePorFranja }: S
   if (createdRows.some((r) => "origen" in r)) {
     const porOrigen = new Map<string, number>();
     for (const r of createdRows) {
-      if (isTestReserva(r) || r.estado === "rechazada") continue;
+      if (r.canal !== "web" || isTestReserva(r) || r.estado === "rechazada") continue;
       const k = etiquetaOrigen(r.origen);
       porOrigen.set(k, (porOrigen.get(k) ?? 0) + 1);
     }
@@ -235,6 +262,8 @@ export function computeStats({ fechaRows, createdRows, today, topePorFranja }: S
     diaFuerte,
     cancelacionPct,
     excluidasPrueba,
+    sinReserva,
+    canales,
     origenes,
   };
 }

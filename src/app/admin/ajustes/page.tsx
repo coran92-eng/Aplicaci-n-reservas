@@ -8,6 +8,9 @@ import { AjustesFranjas } from "@/components/admin/AjustesFranjas";
 import { AjustesCierreRapido } from "@/components/admin/AjustesCierreRapido";
 import { AjustesMotor } from "@/components/admin/AjustesMotor";
 import { AjustesSala } from "@/components/admin/AjustesSala";
+import { AjustesHorario } from "@/components/admin/AjustesHorario";
+import { leerCierres } from "@/lib/horario";
+import { MESA7_DESDE } from "@/lib/motor";
 import { estadoPinSala } from "@/actions/sala";
 import type { DiaCerrado, FranjaBloqueada, Configuracion } from "@/lib/supabase/types";
 
@@ -45,6 +48,7 @@ export default async function AjustesPage() {
   const dur = (clave: string, def: number) => (typeof config[clave] === "number" ? (config[clave] as number) : def);
   const motorActivo = config.motor_bloqueo_activo === undefined ? true : config.motor_bloqueo_activo !== false;
   const pinSala = await estadoPinSala();
+  const cierres = leerCierres(config.cierres_semana);
 
   return (
     <div className="max-w-lg mx-auto px-4 py-6 space-y-8">
@@ -67,6 +71,14 @@ export default async function AjustesPage() {
         <AjustesCierreRapido />
       </section>
 
+      {/* Horario */}
+      <section className="space-y-3">
+        <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
+          Horario de cierre
+        </h2>
+        <AjustesHorario cierres={cierres} />
+      </section>
+
       {/* Motor de reservas */}
       <section className="space-y-3">
         <h2 className="text-xs font-semibold text-gray-500 uppercase tracking-wider">
@@ -74,6 +86,7 @@ export default async function AjustesPage() {
         </h2>
         <AjustesMotor
           bloqueoActivo={motorActivo}
+          mesa7Desde={dur("mesa7_desde", MESA7_DESDE)}
           duraciones={{
             duracion_desayuno_min: dur("duracion_desayuno_min", 60),
             duracion_comida_min: dur("duracion_comida_min", 90),
@@ -130,7 +143,7 @@ export default async function AjustesPage() {
             Franjas horarias específicas no disponibles para reservas
           </p>
         </div>
-        <AjustesFranjas initial={franjas} />
+        <AjustesFranjas initial={franjas} cierres={cierres} />
       </section>
     </div>
   );
