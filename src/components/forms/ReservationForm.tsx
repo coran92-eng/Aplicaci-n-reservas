@@ -19,6 +19,7 @@ import { generateTimeSlots, todayBarcelona, addDaysToDate, nowBarcelona } from "
 import type { FranjaBloqueada, DiaCerrado } from "@/lib/supabase/types";
 import type { NivelDia } from "@/lib/nivel-dia";
 import { HoraPicker, momentoDeHora, type EstadoHora, type Momento } from "@/components/forms/HoraPicker";
+import { avisoDeFecha } from "@/lib/avisos-fecha";
 import Link from "next/link";
 
 function localeCode(locale: string) {
@@ -567,6 +568,9 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
                   onMomento={setMomento}
                   labelledBy="horas-lab"
                 />
+              )}
+              {avisoDeFecha(selectedDate) && (
+                <p className="cdm-note" style={{ marginTop: 14 }}>{t(`aviso_${avisoDeFecha(selectedDate)}`)}</p>
               )}
               {errors.hora && <p className="mt-2 text-xs text-destructive">{errMsg(errors.hora.message)}</p>}
             </div>

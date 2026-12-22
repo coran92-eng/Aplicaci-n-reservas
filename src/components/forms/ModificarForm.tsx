@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 import { modificarReserva } from "@/actions/reservas";
 import { nowBarcelona } from "@/lib/utils";
 import { HoraPicker, momentoDeHora, type EstadoHora, type Momento } from "@/components/forms/HoraPicker";
+import { avisoDeFecha } from "@/lib/avisos-fecha";
 
 function getMonthLabel(year: number, month: number, locale: string) {
   const code = locale === "ca" ? "ca-ES" : locale === "en" ? "en-GB" : "es-ES";
@@ -179,6 +180,9 @@ export function ModificarForm({ token, locale, today, maxDate, closedDates, fran
             />
           ) : (
             <p className="cdm-note">{tf("no_slots")}</p>
+          )}
+          {avisoDeFecha(selectedDate) && (
+            <p className="cdm-note" style={{ marginTop: 14 }}>{tf(`aviso_${avisoDeFecha(selectedDate)}`)}</p>
           )}
         </div>
       )}

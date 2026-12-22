@@ -48,6 +48,7 @@
     "momento_noche": "Noche",
     "momento_completo": "Completo",
     "momento_no_disponible": "No disponible",
+    "aviso_nochebuena": "La noche del 24 solo servimos el Menú de Navidad: 52 €, o 64 € con bebida. Te escribiremos para confirmar la reserva.",
     "errors": {
       "nombre_min": "El nombre debe tener al menos 2 caracteres",
       "nombre_max": "El nombre no puede superar 50 caracteres",
