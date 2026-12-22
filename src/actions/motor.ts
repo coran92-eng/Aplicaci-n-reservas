@@ -5,9 +5,21 @@ import { revalidatePath } from "next/cache";
 import { createServiceClient } from "@/lib/supabase/server";
 import { requireAdmin, requireSala } from "@/lib/require-admin";
 import { addDaysToDate, fechaServicioBarcelona, generateTimeSlots, minutosServicioAhora, nowBarcelona, todayBarcelona } from "@/lib/utils";
-import { cargarDia, esGrupoGrande, fijarMesaAlLlegar, horasConMesaDia, leerConfigMotor, type DiaMotor, type FuenteReserva } from "@/lib/motor-db";
+import {
+  anotarEmail,
+  cargarDia,
+  esGrupoGrande,
+  fijarMesaAlLlegar,
+  guardarFila,
+  horasConMesaDia,
+  leerConfigMotor,
+  quienSigueEn,
+  type DiaMotor,
+  type FuenteReserva,
+  type Ocupante,
+} from "@/lib/motor-db";
 import { coincideBusqueda, partirNombre } from "@/lib/sala";
-import { leerCierres } from "@/lib/horario";
+import { franjasReservables, leerCierres } from "@/lib/horario";
 import { guardarPrivado, leerPrivado } from "@/lib/sala-pin";
 import { sendCancellationEmail, sendConfirmationEmail } from "@/lib/emails";
 import {
@@ -48,26 +60,11 @@ type Tabla = "reservas" | "reservas_externas";
 const tablaDe = (tipo: TipoReserva): Tabla => (tipo === "app" ? "reservas" : "reservas_externas");
 const emailReal = (email: string | null | undefined): email is string => !!email && !email.endsWith("@internal.local");
 
-/**
- * Cambia una reserva si está en uno de esos estados. `con018` son columnas de la migración 018: si
- * aún no está aplicada, se guarda lo demás. Devuelve cuántas filas ha cambiado.
- */
-async function actualizar(
-  tabla: Tabla,
-  id: string,
-  cambios: Record<string, unknown>,
-  estados: string[],
-  con018: Record<string, unknown> = {},
-): Promise<{ n: number; error?: string }> {
-  const sc = createServiceClient();
-  const base = tabla === "reservas_externas" ? { ...cambios, updated_at: new Date().toISOString() } : cambios;
-  const guardar = (c: Record<string, unknown>) => sc.from(tabla).update(c).eq("id", id).in("estado", estados).select("id");
-  let r = await guardar({ ...base, ...con018 });
-  if (r.error && Object.keys(con018).length && /salida_at|mesas_previstas/.test(r.error.message)) r = await guardar(base);
-  return r.error ? { n: 0, error: r.error.message } : { n: r.data?.length ?? 0 };
-}
-
 const EN_PIE = ["confirmada", "llegado", "pendiente_aprobacion"];
+const CERRADA = ["cancelada", "no_show"];
+/** Olvidar que se fueron (o que se quedaron más rato): vuelve a contar el tiempo normal */
+const SIN_SALIDA = { duracion_min: null };
+const SIN_SALIDA_018 = { salida_at: null };
 const enPie = (tipo: TipoReserva) => (tipo === "app" ? EN_PIE : ["confirmada", "llegado"]);
 
 /** Fija a mano las mesas de una reserva (null = que la coloque el motor). */
@@ -108,16 +105,14 @@ export async function crearReservaExterna(input: {
   senal?: number | null;
   /** Apuntarla aunque no haya mesa a esa hora (el bar manda) */
   forzar?: boolean;
-}): Promise<{ ok: boolean; error?: string; alternativas?: string[] }> {
+}): Promise<{ ok: boolean; error?: string; alternativas?: string[]; mesasAMano?: boolean }> {
   await requireSala();
   if (!FECHA_RE.test(input.fecha) || !HORA_RE.test(input.hora) || !personasValidas(input.personas)) {
     return { ok: false, error: "datos" };
   }
   if (!input.nombre?.trim()) return { ok: false, error: "nombre" };
-  if (!input.forzar) {
-    const sitio = await haySitio(input.fecha, input.hora, input.personas);
-    if (!sitio.cabe) return { ok: false, error: "no_cabe", alternativas: sitio.alternativas };
-  }
+  const sitio = await haySitio(input.fecha, input.hora, input.personas);
+  if (!sitio.cabe && !input.forzar) return { ok: false, error: "no_cabe", alternativas: sitio.alternativas };
   const fuente = input.fuente && FUENTES_EXTERNAS.has(input.fuente) ? input.fuente : "thefork";
   const sc = createServiceClient();
   const fila = {
@@ -149,7 +144,7 @@ export async function crearReservaExterna(input: {
   }
   if (error) return { ok: false, error: error.message };
   refrescar();
-  return { ok: true };
+  return { ok: true, mesasAMano: sitio.mesasAMano };
 }
 
 /** Menú, pago y notas de una reserva (de la web o externa), desde el planning. */
@@ -186,47 +181,37 @@ export async function guardarDetalles(input: {
   return { ok: true };
 }
 
-export async function cambiarEstadoExterna(
-  id: string,
-  estado: "confirmada" | "cancelada" | "llegado" | "no_show",
-): Promise<{ ok: boolean; error?: string }> {
-  await requireSala();
-  if (!UUID_RE.test(id) || !["confirmada", "cancelada", "llegado", "no_show"].includes(estado)) {
-    return { ok: false, error: "datos" };
-  }
-  const sc = createServiceClient();
-  const { error } = await sc
-    .from("reservas_externas")
-    .update({ estado, updated_at: new Date().toISOString() })
-    .eq("id", id);
-  if (error) return { ok: false, error: error.message };
-  if (estado === "llegado") await fijarMesaAlLlegar("reservas_externas", id);
-  refrescar();
-  return { ok: true };
-}
-
 /**
  * Ha llegado / No vino / vuelve a esperada, para reservas de la web y de fuera (vista Ahora y planning).
- * Al llegar se puede decir en qué mesas se sientan de verdad; si no, se quedan en la que tenían.
+ * Al llegar se puede decir en qué mesas se sientan de verdad; si no, se quedan en la que tenían. Si en
+ * esa mesa sigue gente a la que nadie ha marcado «Se han ido», no se guarda nada y se dice quién.
  */
 export async function marcarEstado(input: {
   tipo: TipoReserva;
   id: string;
   estado: "confirmada" | "llegado" | "no_show";
   mesas?: string[];
-}): Promise<{ ok: boolean; error?: string }> {
+}): Promise<{ ok: boolean; error?: string; ocupante?: Ocupante }> {
   await requireSala();
   if (!UUID_RE.test(input.id) || !["confirmada", "llegado", "no_show"].includes(input.estado)) {
     return { ok: false, error: "datos" };
   }
   const mesas = input.estado === "llegado" && input.mesas?.length ? input.mesas : null;
   if (mesas && !mesas.every((m) => MESAS_VALIDAS.has(m))) return { ok: false, error: "mesa_desconocida" };
+  if (input.estado === "llegado") {
+    const fila = await leerFila(input.tipo, input.id);
+    const ocupante = fila && (await quienSigueEn(fila.fecha, mesas, input.id));
+    if (ocupante) return { ok: false, error: "mesa_ocupada", ocupante };
+  }
   const cambios: Record<string, unknown> = { estado: input.estado };
   if (mesas) cambios.mesas_fijadas = mesas;
-  // Al volver a «esperada» se olvida lo que se hubiera apuntado de su salida
+  // Al volver a «esperada» se olvida lo que se hubiera apuntado de su salida. Una solicitud pendiente no
+  // se puede dar por buena así: la aprueba el administrador, que es cuando se avisa al cliente.
   const vuelve = input.estado === "confirmada";
-  if (vuelve) cambios.duracion_min = null;
-  const r = await actualizar(tablaDe(input.tipo), input.id, cambios, enPie(input.tipo), vuelve ? { salida_at: null } : {});
+  const r = await guardarFila(tablaDe(input.tipo), input.id, vuelve ? { ...cambios, ...SIN_SALIDA } : cambios, {
+    estados: vuelve ? ["confirmada", "llegado"] : enPie(input.tipo),
+    con018: vuelve ? SIN_SALIDA_018 : {},
+  });
   if (r.error) return { ok: false, error: r.error };
   if (r.n === 0) return { ok: false, error: "estado_cambiado" };
   if (input.estado === "llegado" && !mesas) await fijarMesaAlLlegar(tablaDe(input.tipo), input.id);
@@ -234,15 +219,34 @@ export async function marcarEstado(input: {
   return { ok: true };
 }
 
-/** Deshace un «No vino» o una cancelación: la reserva vuelve a estar en pie, a su hora. */
-export async function recuperarReserva(input: { tipo: TipoReserva; id: string }): Promise<{ ok: boolean; error?: string }> {
+/**
+ * Deshace un «No vino» o una cancelación: la reserva vuelve a estar en pie, a su hora. Si entretanto se
+ * ha dado su mesa, avisa con horas cercanas; con `forzar` vuelve igual. Un grupo grande de la web vuelve
+ * como solicitud pendiente (`pendiente`): darlo por bueno es cosa del administrador.
+ */
+export async function recuperarReserva(input: {
+  tipo: TipoReserva;
+  id: string;
+  forzar?: boolean;
+}): Promise<{ ok: boolean; error?: string; alternativas?: string[]; pendiente?: boolean }> {
   await requireSala();
   if (!UUID_RE.test(input.id)) return { ok: false, error: "datos" };
-  const r = await actualizar(tablaDe(input.tipo), input.id, { estado: "confirmada" }, ["cancelada", "no_show"]);
+  const fila = await leerFila(input.tipo, input.id);
+  if (!fila) return { ok: false, error: "no_existe" };
+  if (!CERRADA.includes(fila.estado)) return { ok: false, error: "estado_cambiado" };
+
+  const sitio = await haySitio(fila.fecha, fila.hora.slice(0, 5), fila.personas, { excluirId: fila.id, mesas: fila.mesas_fijadas });
+  if (!sitio.cabe && !input.forzar && fila.fecha >= fechaServicioBarcelona()) {
+    return { ok: false, error: "no_cabe", alternativas: sitio.alternativas };
+  }
+  const pendiente = input.tipo === "app" && emailReal(fila.email) && sitio.grande;
+  const cambios: Record<string, unknown> = { estado: pendiente ? "pendiente_aprobacion" : "confirmada", ...SIN_SALIDA };
+  if (!sitio.conserva) cambios.mesas_fijadas = null;
+  const r = await guardarFila(tablaDe(input.tipo), input.id, cambios, { estados: CERRADA, con018: SIN_SALIDA_018 });
   if (r.error) return { ok: false, error: r.error };
   if (r.n === 0) return { ok: false, error: "estado_cambiado" };
   refrescar();
-  return { ok: true };
+  return { ok: true, pendiente };
 }
 
 type FilaCambio = {
@@ -255,30 +259,59 @@ type FilaCambio = {
   hora: string;
   personas: number;
   estado: string;
+  mesas_fijadas: string[] | null;
   idioma?: "es" | "ca" | "en";
   cancel_token?: string;
 };
 
 async function leerFila(tipo: TipoReserva, id: string): Promise<FilaCambio | null> {
-  const cols = tipo === "app" ? "id, nombre, apellido, email, telefono, fecha, hora, personas, estado, idioma, cancel_token" : "id, nombre, telefono, fecha, hora, personas, estado";
+  const comunes = "id, nombre, telefono, fecha, hora, personas, estado, mesas_fijadas";
+  const cols = tipo === "app" ? comunes + ", apellido, email, idioma, cancel_token" : comunes;
   const { data } = await createServiceClient().from(tablaDe(tipo)).select(cols).eq("id", id).maybeSingle();
   return data as unknown as FilaCambio | null;
 }
 
-/** ¿Hay mesa para ese grupo a esa hora? Si no, las horas cercanas que sí tienen. Los grupos grandes van a mano. */
-async function haySitio(fecha: string, hora: string, personas: number, excluirId?: string): Promise<{ cabe: boolean; alternativas: string[] }> {
-  const dia = await cargarDia(fecha, { excluirId });
-  if (esGrupoGrande(personas, dia.cfg)) return { cabe: true, alternativas: [] };
+interface Sitio {
+  cabe: boolean;
+  /** Sin sitio: horas cercanas que sí tienen */
+  alternativas: string[];
+  /** Grupo grande: el motor no lo coloca */
+  grande: boolean;
+  /** Le sirven las mesas que ya tenía puestas a mano */
+  conserva: boolean;
+  /** Queda sin mesa hasta que se le pongan a mano (grupo grande) */
+  mesasAMano: boolean;
+}
+
+/**
+ * ¿Hay mesa para ese grupo a esa hora? `mesas`: las que ya tiene puestas a mano; si le siguen sirviendo,
+ * se queda en ellas. Los grupos grandes no los coloca el motor: van a mano.
+ */
+async function haySitio(fecha: string, hora: string, personas: number, opts: { excluirId?: string; mesas?: string[] | null } = {}): Promise<Sitio> {
+  const dia = await cargarDia(fecha, { excluirId: opts.excluirId });
+  const grande = esGrupoGrande(personas, dia.cfg);
   const base = asignar(dia.reservas, dia.opciones);
   const inicio = minutos(hora);
   const nueva = { id: "__nueva__", inicio, duracion: duracionPorHora(hora, dia.cfg.duraciones), personas };
-  if (cabe(dia.reservas, nueva, dia.opciones, base)) return { cabe: true, alternativas: [] };
-  return { cabe: false, alternativas: horasCercanasConMesa(dia, personas, inicio, false, base) };
+  if (opts.mesas?.length) {
+    const con = asignar([...dia.reservas, { ...nueva, fijada: opts.mesas }], dia.opciones);
+    const op = con.asignacion.get(nueva.id);
+    const enLasSuyas = op && op.mesas.length === opts.mesas.length && op.mesas.every((m) => opts.mesas!.includes(m));
+    if (enLasSuyas && op.max >= personas && con.sinSitio.length <= base.sinSitio.length) {
+      return { cabe: true, alternativas: [], grande, conserva: true, mesasAMano: false };
+    }
+    if (grande) return { cabe: false, alternativas: [], grande, conserva: false, mesasAMano: true };
+  }
+  if (grande) return { cabe: true, alternativas: [], grande, conserva: false, mesasAMano: true };
+  const si = cabe(dia.reservas, nueva, dia.opciones, base);
+  return { cabe: si, alternativas: si ? [] : horasCercanasConMesa(dia, personas, inicio, false, base), grande, conserva: false, mesasAMano: false };
 }
 
 /**
  * Cambia día, hora, personas, nombre o teléfono de una reserva, venga de donde venga. Si no hay mesa
  * a la hora nueva, avisa con horas cercanas; con `forzar` se guarda igual (el bar manda).
+ * Si las mesas que tenía puestas a mano le siguen sirviendo ese día, las conserva; un grupo grande que
+ * se queda sin ellas lo dice con `mesasAMano`.
  * `avisar`: manda al cliente el email con los datos nuevos (solo reservas de la web).
  */
 export async function cambiarReserva(input: {
@@ -291,7 +324,7 @@ export async function cambiarReserva(input: {
   telefono?: string;
   forzar?: boolean;
   avisar?: boolean;
-}): Promise<{ ok: true; avisado: boolean } | { ok: false; error: string; alternativas?: string[] }> {
+}): Promise<{ ok: true; avisado: boolean; mesasAMano?: boolean } | { ok: false; error: string; alternativas?: string[] }> {
   await requireSala();
   if (
     !UUID_RE.test(input.id) ||
@@ -310,21 +343,23 @@ export async function cambiarReserva(input: {
   const personas = input.personas ?? fila.personas;
   const cambiaCuando = fecha !== fila.fecha || hora !== fila.hora.slice(0, 5);
   const cambiaGrupo = personas !== fila.personas;
+  if (fecha !== fila.fecha && fila.estado === "llegado") return { ok: false, error: "ya_sentada" };
   if (fecha !== fila.fecha && fecha < fechaServicioBarcelona()) return { ok: false, error: "fecha_past" };
 
-  const sentada = fila.estado === "llegado";
-  if ((cambiaCuando || cambiaGrupo) && !input.forzar && !sentada) {
-    const sitio = await haySitio(fecha, hora, personas, fila.id);
-    if (!sitio.cabe) return { ok: false, error: "no_cabe", alternativas: sitio.alternativas };
-  }
+  // Quien ya está sentado sigue en su mesa. El resto conserva la puesta a mano si le sirve ese mismo día;
+  // si no, se la vuelve a dar el motor.
+  const recolocar = (cambiaCuando || cambiaGrupo) && fila.estado !== "llegado";
+  const sitio = recolocar
+    ? await haySitio(fecha, hora, personas, { excluirId: fila.id, mesas: fecha === fila.fecha ? fila.mesas_fijadas : null })
+    : null;
+  if (sitio && !sitio.cabe && !input.forzar) return { ok: false, error: "no_cabe", alternativas: sitio.alternativas };
 
   const cambios: Record<string, unknown> = {};
   const con018: Record<string, unknown> = {};
   if (cambiaCuando) Object.assign(cambios, { fecha, hora: hora + ":00", duracion_min: null });
   if (cambiaGrupo) cambios.personas = personas;
-  // Quien ya está sentado sigue en su mesa; el resto la recibe otra vez del motor
-  if ((cambiaCuando || cambiaGrupo) && !sentada) {
-    cambios.mesas_fijadas = null;
+  if (sitio) {
+    if (!sitio.conserva) cambios.mesas_fijadas = null;
     con018.mesas_previstas = null;
   }
   const nombre = limpiaTexto(input.nombre, 120);
@@ -338,7 +373,9 @@ export async function cambiarReserva(input: {
   }
   if (!Object.keys(cambios).length) return { ok: true, avisado: false };
 
-  const avisar = Boolean(input.avisar) && input.tipo === "app" && (cambiaCuando || cambiaGrupo) && emailReal(fila.email);
+  // A una solicitud pendiente no se le manda el email de cambio: dice «confirmada», y aún no lo está
+  const avisar =
+    Boolean(input.avisar) && input.tipo === "app" && (cambiaCuando || cambiaGrupo) && fila.estado !== "pendiente_aprobacion" && emailReal(fila.email);
   let token = fila.cancel_token ?? "";
   if (input.tipo === "app" && cambiaCuando) {
     const [y, m, d] = fecha.split("-").map(Number);
@@ -350,12 +387,13 @@ export async function cambiarReserva(input: {
   // El email de cambio dice que el enlace anterior ya no vale: se manda uno nuevo
   if (avisar) cambios.cancel_token = token = randomUUID();
 
-  const r = await actualizar(tablaDe(input.tipo), fila.id, cambios, enPie(input.tipo), con018);
+  // Con `token`: si otro la ha cambiado mientras (un compañero, o el cliente con su enlace), no se pisa
+  const r = await guardarFila(tablaDe(input.tipo), fila.id, cambios, { estados: enPie(input.tipo), con018, token: fila.cancel_token });
   if (r.error) return { ok: false, error: r.error };
   if (r.n === 0) return { ok: false, error: "estado_cambiado" };
 
   let avisado = false;
-  if (avisar && fila.estado !== "pendiente_aprobacion") {
+  if (avisar) {
     try {
       await sendConfirmationEmail(
         {
@@ -372,12 +410,16 @@ export async function cambiarReserva(input: {
         { cambio: true },
       );
       avisado = true;
+      await anotarEmail(fila.id, true);
     } catch (err) {
       console.error("[EMAIL_FAILED] Cambio desde el planning:", err);
+      // El cliente no ha recibido el enlace nuevo: que le siga valiendo el que tiene
+      await guardarFila("reservas", fila.id, { cancel_token: fila.cancel_token }, { token });
+      await anotarEmail(fila.id, false, "No le llegó el email con el cambio");
     }
   }
   refrescar();
-  return { ok: true, avisado };
+  return { ok: true, avisado, mesasAMano: sitio?.mesasAMano };
 }
 
 /** Cancela una reserva desde el planning (el cliente ha llamado). `avisar`: le manda el email de cancelación. */
@@ -390,11 +432,11 @@ export async function cancelarReserva(input: {
   if (!UUID_RE.test(input.id)) return { ok: false, error: "datos" };
   const fila = await leerFila(input.tipo, input.id);
   if (!fila) return { ok: false, error: "no_existe" };
-  const r = await actualizar(tablaDe(input.tipo), input.id, { estado: "cancelada" }, enPie(input.tipo));
+  const r = await guardarFila(tablaDe(input.tipo), input.id, { estado: "cancelada" }, { estados: enPie(input.tipo) });
   if (r.error) return { ok: false, error: r.error };
   if (r.n === 0) return { ok: false, error: "estado_cambiado" };
   let avisado = false;
-  if (input.avisar && input.tipo === "app" && emailReal(fila.email)) {
+  if (input.avisar && input.tipo === "app" && fila.fecha >= fechaServicioBarcelona() && emailReal(fila.email)) {
     try {
       await sendCancellationEmail({
         nombre: fila.nombre,
@@ -519,7 +561,10 @@ export async function terminarReserva(input: { tipo: TipoReserva; id: string }):
   if (d.fila.estado === "confirmada" || d.fila.estado === "llegado") await fijarMesaAlLlegar(tabla, input.id);
   // Lo que han estado de verdad, también si se han pasado de su tiempo
   const duracion_min = Math.min(600, Math.max(15, transcurrido));
-  const r = await actualizar(tabla, input.id, { duracion_min, estado: "llegado" }, ["confirmada", "llegado"], { salida_at: new Date().toISOString() });
+  const r = await guardarFila(tabla, input.id, { duracion_min, estado: "llegado" }, {
+    estados: ["confirmada", "llegado"],
+    con018: { salida_at: new Date().toISOString() },
+  });
   if (r.error) return { ok: false, error: r.error };
   if (r.n === 0) return { ok: false, error: "estado_cambiado" };
   refrescar();
@@ -530,7 +575,7 @@ export async function terminarReserva(input: { tipo: TipoReserva; id: string }):
 export async function devolverMesa(input: { tipo: TipoReserva; id: string }): Promise<{ ok: boolean; error?: string }> {
   await requireSala();
   if (!UUID_RE.test(input.id)) return { ok: false, error: "datos" };
-  const r = await actualizar(tablaDe(input.tipo), input.id, { duracion_min: null }, ["llegado"], { salida_at: null });
+  const r = await guardarFila(tablaDe(input.tipo), input.id, SIN_SALIDA, { estados: ["llegado"], con018: SIN_SALIDA_018 });
   if (r.error) return { ok: false, error: r.error };
   refrescar();
   return { ok: true };
@@ -545,7 +590,8 @@ export async function alargarMesa(input: { tipo: TipoReserva; id: string; minuto
   if ("error" in d) return { ok: false, error: d.error };
   const transcurrido = Math.max(0, minutosServicioAhora() - d.inicio);
   const duracion_min = Math.min(600, Math.max(d.actual, transcurrido) + input.minutos);
-  const r = await actualizar(tabla, input.id, { duracion_min }, ["llegado"], { salida_at: null });
+  // Sin la migración 018 una duración apuntada significa «se han ido»: guardarla dejaría la mesa libre
+  const r = await guardarFila(tabla, input.id, { duracion_min }, { estados: ["llegado"], con018: SIN_SALIDA_018, exige018: true });
   if (r.error) return { ok: false, error: r.error };
   if (r.n === 0) return { ok: false, error: "estado_cambiado" };
   refrescar();
@@ -629,9 +675,9 @@ export async function buscarDondeSentar(
   return { ok: true, hora: h, sitios, cabe: cabeAqui, alternativas };
 }
 
-/** Hasta 4 horas cercanas en las que cabe el grupo (de las 16 más próximas), en orden de reloj. */
+/** Hasta 4 horas cercanas en las que cabe el grupo (de las 16 más próximas, dentro del horario), en orden de reloj. */
 function horasCercanasConMesa(dia: DiaMotor, personas: number, desde: number, soloDespues: boolean, base: Resultado): string[] {
-  const candidatas = generateTimeSlots()
+  const candidatas = franjasReservables(dia.fecha, generateTimeSlots(), dia.cfg.cierres)
     .map((s) => ({ s, m: minutos(s) }))
     .filter(({ m }) => (soloDespues ? m > desde : m !== desde))
     .sort((a, b) => Math.abs(a.m - desde) - Math.abs(b.m - desde) || a.m - b.m)
@@ -652,12 +698,14 @@ export async function sentarSinReserva(input: {
   personas: number;
   mesas: string[];
   nombre?: string;
-}): Promise<{ ok: boolean; id?: string; error?: string }> {
+}): Promise<{ ok: boolean; id?: string; error?: string; ocupante?: Ocupante }> {
   await requireSala();
   if (!FECHA_RE.test(input.fecha) || !HORA_RE.test(input.hora) || !personasValidas(input.personas)) {
     return { ok: false, error: "datos" };
   }
   if (!input.mesas.length || !input.mesas.every((m) => MESAS_VALIDAS.has(m))) return { ok: false, error: "mesa_desconocida" };
+  const ocupante = await quienSigueEn(input.fecha, input.mesas);
+  if (ocupante) return { ok: false, error: "mesa_ocupada", ocupante };
   const sc = createServiceClient();
   const id = randomUUID();
   const [y, mo, d] = input.fecha.split("-").map(Number);
@@ -686,7 +734,8 @@ export async function sentarSinReserva(input: {
 
 /**
  * Apunta desde «¿Dónde siento a…?» una reserva para más tarde (o para otro día), sin mesa fija:
- * el motor le da la que mejor encaja, como a las de la web. Se comprueba otra vez que cabe.
+ * el motor le da la que mejor encaja, como a las de la web. Se comprueba otra vez que cabe. Un grupo
+ * grande se apunta sin mesa y lo dice (`mesasAMano`).
  */
 export async function apuntarReservaRapida(input: {
   fecha: string;
@@ -694,19 +743,13 @@ export async function apuntarReservaRapida(input: {
   personas: number;
   nombre?: string;
   telefono?: string;
-}): Promise<{ ok: true; id: string } | { ok: false; error: string }> {
+}): Promise<{ ok: true; id: string; mesasAMano?: boolean } | { ok: false; error: string; alternativas?: string[] }> {
   await requireSala();
   if (!FECHA_RE.test(input.fecha) || !HORA_RE.test(input.hora) || !personasValidas(input.personas)) {
     return { ok: false, error: "datos" };
   }
-  const dia = await cargarDia(input.fecha);
-  const nueva = {
-    id: "__nueva__",
-    inicio: minutos(input.hora),
-    duracion: duracionPorHora(input.hora, dia.cfg.duraciones),
-    personas: input.personas,
-  };
-  if (!cabe(dia.reservas, nueva, dia.opciones)) return { ok: false, error: "no_cabe" };
+  const sitio = await haySitio(input.fecha, input.hora, input.personas);
+  if (!sitio.cabe) return { ok: false, error: "no_cabe", alternativas: sitio.alternativas };
   const id = randomUUID();
   const { error } = await createServiceClient()
     .from("reservas_externas")
@@ -722,7 +765,7 @@ export async function apuntarReservaRapida(input: {
     });
   if (error) return { ok: false, error: error.message };
   refrescar();
-  return { ok: true, id };
+  return { ok: true, id, mesasAMano: sitio.mesasAMano };
 }
 
 /** Pone nombre a un «sin reserva» recién sentado (o a una reserva apuntada desde «¿Dónde siento a…?»). */

@@ -180,6 +180,49 @@ async function leerExternas(sc: Supa, fecha: string): Promise<{ filas: FilaExter
   return { filas: [], con018: false }; // sin la tabla (015 sin aplicar) no hay externas
 }
 
+/**
+ * Cambia una reserva (si está en uno de `estados`). `con018` son columnas de la migración 018: si aún
+ * no está aplicada, se guarda lo demás; con `exige018` no se guarda nada y se dice. `token`: solo si
+ * el enlace del cliente sigue siendo ese (nadie la ha cambiado mientras). Devuelve cuántas filas cambia.
+ */
+export async function guardarFila(
+  tabla: "reservas" | "reservas_externas",
+  id: string,
+  cambios: Record<string, unknown>,
+  opts: { estados?: string[]; con018?: Record<string, unknown>; exige018?: boolean; token?: string } = {},
+): Promise<{ n: number; error?: string }> {
+  const sc = createServiceClient();
+  const base = tabla === "reservas_externas" ? { ...cambios, updated_at: new Date().toISOString() } : cambios;
+  const con018 = opts.con018 ?? {};
+  const guardar = (c: Record<string, unknown>) => {
+    let q = sc.from(tabla).update(c).eq("id", id);
+    if (opts.estados) q = q.in("estado", opts.estados);
+    if (opts.token) q = q.eq("cancel_token", opts.token);
+    return q.select("id");
+  };
+  let r = await guardar({ ...base, ...con018 });
+  if (r.error && Object.keys(con018).length && /salida_at|mesas_previstas/.test(r.error.message)) {
+    if (opts.exige018) return { n: 0, error: "falta_migracion_018" };
+    r = await guardar(base);
+  }
+  return r.error ? { n: 0, error: r.error.message } : { n: r.data?.length ?? 0 };
+}
+
+/** Apunta (o quita, si ya ha salido) en las notas del bar que el email no le llegó al cliente. */
+export async function anotarEmail(id: string, enviado: boolean, detalle = ""): Promise<void> {
+  try {
+    const sc = createServiceClient();
+    const { data } = await sc.from("reservas").select("notas_internas").eq("id", id).maybeSingle();
+    const antes = (data as { notas_internas: string | null } | null)?.notas_internas ?? "";
+    const lineas = antes.split("\n").filter((l) => l.trim() && !l.trim().startsWith("[EMAIL_PENDIENTE]"));
+    if (!enviado) lineas.push(`[EMAIL_PENDIENTE] ${detalle}`.trim());
+    const notas_internas = lineas.join("\n") || null;
+    if (notas_internas !== (antes || null)) await sc.from("reservas").update({ notas_internas }).eq("id", id);
+  } catch (err) {
+    console.error("[EMAIL] No se pudo anotar el estado del email:", err);
+  }
+}
+
 function fuenteExterna(f: string): FuenteReserva {
   return f === "thefork" || f === "telefono" || f === "whatsapp" ? f : "otra";
 }
@@ -301,6 +344,33 @@ export async function fijarMesaAlLlegar(tabla: "reservas" | "reservas_externas",
   } catch (err) {
     console.error("[MOTOR] No se pudo dejar fija la mesa al llegar:", err);
   }
+}
+
+/** Gente sentada en una mesa a la que nadie ha marcado «Se han ido». */
+export interface Ocupante {
+  id: string;
+  tipo: "app" | "externa";
+  nombre: string;
+  mesas: string[];
+}
+
+/**
+ * ¿Sigue alguien sentado ahora mismo en esas mesas? (sin `mesas`: las que la reserva `id` tenga
+ * puestas a mano). Solo hoy: en otros días no hay nadie sentado.
+ */
+export async function quienSigueEn(fecha: string, mesas: string[] | null, id?: string): Promise<Ocupante | null> {
+  if (fecha !== fechaServicioBarcelona()) return null;
+  const dia = await cargarDia(fecha);
+  const donde = mesas ?? dia.reservas.find((r) => r.id === id)?.fijada ?? null;
+  if (!donde?.length) return null;
+  const ahora = minutosServicioAhora();
+  const { asignacion } = asignar(dia.reservas, dia.opciones);
+  for (const r of dia.reservas) {
+    if (r.id === id || !r.sentada || r.terminada || r.inicio > ahora || r.inicio + r.duracion <= ahora) continue;
+    const suyas = asignacion.get(r.id)?.mesas ?? [];
+    if (suyas.some((m) => donde.includes(m))) return { id: r.id, tipo: r.tipo, nombre: r.nombre, mesas: suyas };
+  }
+  return null;
 }
 
 /** Una reserva que ya no está en pie ese día (no vino o cancelada), para poder recuperarla. */
@@ -431,6 +501,25 @@ export async function cabeReserva(
   } catch (err) {
     console.error("[MOTOR] No se pudo comprobar si cabe la reserva:", err);
     return null;
+  }
+}
+
+/**
+ * Recién guardada una reserva de la web: ¿sigue cabiendo contando solo las que entraron antes que ella?
+ * Si dos clientes piden a la vez la última mesa, los dos pasan la primera comprobación; con esta, solo
+ * se queda quien llegó primero. Ante cualquier duda (error, motor apagado, grupo grande), se queda.
+ */
+export async function sigueCabiendo(fecha: string, id: string): Promise<boolean> {
+  try {
+    const dia = await cargarDia(fecha);
+    const yo = dia.reservas.find((r) => r.id === id);
+    if (!yo?.creada || !dia.cfg.bloqueoActivo || esGrupoGrande(yo.personas, dia.cfg)) return true;
+    // Son fechas ISO de la misma base de datos: se pueden comparar como texto
+    const antes = dia.reservas.filter((r) => r.id !== id && (!r.creada || r.creada < yo.creada! || (r.creada === yo.creada && r.id < id)));
+    return cabe(antes, { id, inicio: yo.inicio, duracion: yo.duracion, personas: yo.personas }, dia.opciones);
+  } catch (err) {
+    console.error("[MOTOR] No se pudo volver a comprobar la mesa:", err);
+    return true;
   }
 }
 

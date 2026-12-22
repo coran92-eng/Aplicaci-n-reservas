@@ -49,6 +49,8 @@ export interface ReservaMotor {
   prevista?: string[] | null;
   /** Ya están sentados: si dos reservas tienen fijada la misma mesa, esta se queda */
   sentada?: boolean;
+  /** Ya se han ido: su mesa se sigue dibujando donde estuvo, pero no se la quita a nadie */
+  terminada?: boolean;
 }
 
 export interface Resultado {
@@ -422,7 +424,8 @@ function reparar(libres: ReservaMotor[], oc: Ocupacion, opciones: Opcion[], base
 /**
  * Colocación estable: cada reserva conserva su mesa prevista. Las nuevas entran en la mejor opción
  * que esté libre, sin mover a nadie; solo si alguna no cabe así se recoloca, moviendo a las menos
- * posibles. Al final, quien estaba arriba baja si abajo ha quedado sitio.
+ * posibles. Al final, quien estaba fuera de su sitio (arriba, o un grupo pequeño en la 7) vuelve a él si
+ * ha quedado libre.
  */
 function colocarEstable(libres: ReservaMotor[], oc: Ocupacion, opciones: Opcion[], presupuesto: number): Mapa {
   let mapa: Mapa = new Map();
@@ -437,6 +440,9 @@ function colocarEstable(libres: ReservaMotor[], oc: Ocupacion, opciones: Opcion[
       mapa.set(r.id, op);
     } else nuevas.push(r);
   }
+  // Un grupo pequeño que estaba en la 7 vuelve a la fila si se ha hecho sitio: la 7 queda para uno grande.
+  // Va antes de colocar las nuevas, que pueden ser justo ese grupo.
+  aSuSitio(orden, mapa, ocE, opciones, (o) => o.zona === "baja");
   for (const r of nuevas) {
     const op = candidatas(r, opciones, coste).find((o) => libre(ocE, o, r.inicio, fin(r))) ?? null;
     if (op) ocupar(ocE, op, r.inicio, fin(r), r.id);
@@ -449,27 +455,40 @@ function colocarEstable(libres: ReservaMotor[], oc: Ocupacion, opciones: Opcion[
     if (sinMesa(cero) < sinMesa(mapa)) mapa = cero;
   }
 
-  // Bajar de planta: «arriba solo si abajo no hay sitio». Es el único cambio que se hace sin necesidad.
+  // Bajar de planta («arriba solo si abajo no hay sitio») y de la 7 a la fila: los únicos cambios sin necesidad.
   const ocB = copiar(oc);
   for (const r of orden) {
     const o = mapa.get(r.id);
     if (o) ocupar(ocB, o, r.inicio, fin(r), r.id);
   }
-  for (const r of orden) {
-    const o = mapa.get(r.id);
-    if (!o || o.zona !== "arriba") continue;
-    const abajo = candidatas(r, opciones, coste).find((x) => x.zona === "baja" && libre(ocB, x, r.inicio, fin(r)));
-    if (!abajo) continue;
-    soltar(ocB, o, r.id);
-    ocupar(ocB, abajo, r.inicio, fin(r), r.id);
-    mapa.set(r.id, abajo);
-  }
+  aSuSitio(orden, mapa, ocB, opciones, () => true);
   return mapa;
 }
 
+/** Pasa cada reserva a un escalón mejor del orden del bar (de arriba abajo, de la 7 a la fila) si hay mesa libre en él. */
+function aSuSitio(orden: ReservaMotor[], mapa: Mapa, oc: Ocupacion, opciones: Opcion[], cuales: (o: Opcion) => boolean) {
+  for (const r of orden) {
+    const o = mapa.get(r.id);
+    if (!o || !cuales(o)) continue;
+    const ahora = escalon(o, r.personas);
+    if (!ahora) continue;
+    const mejor = candidatas(r, opciones, coste).find((x) => escalon(x, r.personas) < ahora && libre(oc, x, r.inicio, fin(r)));
+    if (!mejor) continue;
+    soltar(oc, o, r.id);
+    ocupar(oc, mejor, r.inicio, fin(r), r.id);
+    mapa.set(r.id, mejor);
+  }
+}
+
+/** Mesas que no se tocan: las puestas a mano y, si ya están sentados, las que tienen. */
+function mesasPuestas(r: ReservaMotor): string[] | null {
+  if (r.fijada?.length) return r.fijada;
+  return r.sentada && r.prevista?.length ? r.prevista : null;
+}
+
 /**
- * Coloca todas las reservas. Primero las fijadas a mano (si dos piden la misma mesa a la vez, se
- * la queda la que ya está sentada). Después el resto: si tienen mesa prevista, la conservan y solo
+ * Coloca todas las reservas. Primero las fijadas a mano y la gente ya sentada (si dos piden la misma
+ * mesa a la vez, se la queda la que ya está sentada). Después el resto: si tienen mesa prevista, la conservan y solo
  * se recoloca lo imprescindible (colocarEstable); si ninguna la tiene, el día se coloca desde cero
  * (colocarDesdeCero) y, si aun así alguien se queda sin mesa, se busca otra colocación (reparar).
  */
@@ -478,16 +497,23 @@ export function asignar(reservas: ReservaMotor[], opciones: Opcion[], presupuest
   const asignacion: Mapa = new Map();
   const libres: ReservaMotor[] = [];
 
-  const conMesaAMano = (r: ReservaMotor) => Boolean(r.fijada && r.fijada.length);
-  const aMano = reservas.filter(conMesaAMano).sort((a, b) => Number(Boolean(b.sentada)) - Number(Boolean(a.sentada)));
+  // Las que ya se han ido no ocupan nada: solo se recuerda en qué mesa estuvieron
+  for (const r of reservas) {
+    if (!r.terminada) continue;
+    const mesas = mesasPuestas(r) ?? r.prevista;
+    asignacion.set(r.id, mesas?.length ? opcionDeMesas(mesas, opciones) : null);
+  }
+  const vivas = reservas.filter((r) => !r.terminada);
+
+  const aMano = vivas.filter(mesasPuestas).sort((a, b) => Number(Boolean(b.sentada)) - Number(Boolean(a.sentada)));
   for (const r of aMano) {
-    const op = opcionDeMesas(r.fijada!, opciones);
+    const op = opcionDeMesas(mesasPuestas(r)!, opciones);
     if (op && libre(oc, op, r.inicio, fin(r))) {
       ocupar(oc, op, r.inicio, fin(r), r.id);
       asignacion.set(r.id, op);
     } else libres.push(r);
   }
-  for (const r of reservas) if (!conMesaAMano(r)) libres.push(r);
+  for (const r of vivas) if (!mesasPuestas(r)) libres.push(r);
   libres.sort(porLlegada);
 
   const hayPrevistas = libres.some((r) => r.prevista && r.prevista.length);
@@ -499,7 +525,7 @@ export function asignar(reservas: ReservaMotor[], opciones: Opcion[], presupuest
   }
 
   for (const [id, op] of mapa) asignacion.set(id, op);
-  const sinSitio = reservas.filter((r) => !asignacion.get(r.id)).map((r) => r.id);
+  const sinSitio = vivas.filter((r) => !asignacion.get(r.id)).map((r) => r.id);
   return { asignacion, sinSitio };
 }
 
@@ -550,7 +576,7 @@ export function dondeSentar(
   const oc: Ocupacion = new Map();
   for (const r of existentes) {
     const op = res.asignacion.get(r.id);
-    if (op) ocupar(oc, op, r.inicio, r.inicio + r.duracion, r.id);
+    if (op && !r.terminada) ocupar(oc, op, r.inicio, r.inicio + r.duracion, r.id);
   }
   const out: DondeSentar[] = [];
   for (const o of opciones) {

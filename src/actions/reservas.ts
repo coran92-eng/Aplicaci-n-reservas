@@ -15,8 +15,8 @@ import {
 import { requireAdmin, isAdmin } from "@/lib/require-admin";
 import { sendPushToAll } from "@/lib/push";
 import { sendConfirmationWhatsApp, sendPendingWhatsApp } from "@/lib/whatsapp";
-import { todayBarcelona, nowBarcelona, generateTimeSlots } from "@/lib/utils";
-import { cabeReserva, dentroDeHorario, fijarMesaAlLlegar, horasConMesaDia } from "@/lib/motor-db";
+import { fechaServicioBarcelona, todayBarcelona, nowBarcelona, generateTimeSlots } from "@/lib/utils";
+import { anotarEmail, cabeReserva, dentroDeHorario, fijarMesaAlLlegar, guardarFila, horasConMesaDia, sigueCabiendo } from "@/lib/motor-db";
 import { headers } from "next/headers";
 import type {
   Reserva,
@@ -152,8 +152,8 @@ export async function createReserva(
     return { ok: false, error: "franja_bloqueada", field: "hora" };
   }
 
-  // Última reserva online, una hora antes del cierre de ese día
-  if (!dentroDeHorario(data.fecha, data.hora, config)) {
+  // Solo las horas que se ofrecen, hasta una hora antes del cierre de ese día
+  if (!generateTimeSlots().includes(data.hora) || !dentroDeHorario(data.fecha, data.hora, config)) {
     return { ok: false, error: "franja_bloqueada", field: "hora" };
   }
 
@@ -222,6 +222,14 @@ export async function createReserva(
     console.error("Error inserting reserva:", JSON.stringify(error));
     const dbError = process.env.NODE_ENV !== "production" ? `${error.code}: ${error.message}` : undefined;
     return { ok: false, error: "generic", dbError };
+  }
+
+  // Dos clientes pueden pedir a la vez la última mesa y pasar los dos la comprobación de antes. Ya
+  // guardada, y antes de avisar a nadie, se mira otra vez: se queda quien entró primero.
+  if (!esPendiente && !(await sigueCabiendo(data.fecha, id))) {
+    const { error: errBorrar } = await servidor.from("reservas").delete().eq("id", id);
+    if (errBorrar) await servidor.from("reservas").update({ estado: "cancelada" }).eq("id", id);
+    return { ok: false, error: "franja_bloqueada", field: "hora" };
   }
 
   // Avisos en paralelo con el email al cliente. Se esperan antes de responder: en Vercel la función
@@ -354,15 +362,7 @@ export async function createReserva(
       email: emailData.email,
       error: err,
     });
-    try {
-      const serviceClient = createServiceClient();
-      await serviceClient
-        .from("reservas")
-        .update({ notas_internas: `[EMAIL_PENDIENTE] ${emailError}` })
-        .eq("id", id);
-    } catch {
-      // No bloquear si esto también falla
-    }
+    await anotarEmail(id, false, emailError);
   }
 
   await Promise.allSettled(background);
@@ -388,7 +388,7 @@ export async function updateReserva(
 
   const { data: current } = await serviceClient
     .from("reservas")
-    .select("fecha, hora")
+    .select("fecha, hora, personas")
     .eq("id", id)
     .single();
   if (!current) return { ok: false, error: "not_found" };
@@ -424,10 +424,13 @@ export async function updateReserva(
   if (updates.hora) {
     payload.hora = updates.hora.length === 5 ? updates.hora + ":00" : updates.hora;
   }
-  const { error } = await serviceClient.from("reservas").update(payload).eq("id", id);
+  // Otro día: las mesas del día anterior no le sirven. Otra hora o más gente: se la vuelve a dar el motor
+  if (fechaChanged) Object.assign(payload, { mesas_fijadas: null, duracion_min: null });
+  const recolocar = fechaChanged || horaChanged || (updates.personas !== undefined && updates.personas !== current.personas);
+  const { error } = await guardarFila("reservas", id, payload, { con018: recolocar ? { mesas_previstas: null } : {} });
   if (error) {
     console.error("Error updating reserva:", error);
-    return { ok: false, error: String(error) };
+    return { ok: false, error };
   }
   revalidatePath("/admin", "layout");
   return { ok: true };
@@ -440,20 +443,19 @@ export async function updateEstadoReserva(
   await requireAdmin();
   const serviceClient = createServiceClient();
 
-  const { data: updated, error } = await serviceClient
-    .from("reservas")
-    .update({ estado })
-    .eq("id", id)
-    .neq("estado", "cancelada")
-    .neq("estado", "rechazada")
-    .select("id");
+  // Al volver a «confirmada» se olvida si se había marcado «Se han ido»
+  const vuelve = estado === "confirmada";
+  const { n, error } = await guardarFila("reservas", id, vuelve ? { estado, duracion_min: null } : { estado }, {
+    estados: ["confirmada", "pendiente_aprobacion", "llegado", "no_show"],
+    con018: vuelve ? { salida_at: null } : {},
+  });
 
   if (error) {
     console.error("Error updating estado:", error);
-    return { ok: false, error: String(error) };
+    return { ok: false, error };
   }
   // 0 filas = la reserva estaba cancelada/rechazada: antes se devolvía ok y la UI mentía.
-  if (!updated || updated.length === 0) return { ok: false, error: "estado_cerrado" };
+  if (n === 0) return { ok: false, error: "estado_cerrado" };
   if (estado === "llegado") await fijarMesaAlLlegar("reservas", id);
 
   revalidatePath("/admin", "layout");
@@ -486,11 +488,8 @@ export async function reactivarReserva(
     .eq("fecha", reserva.fecha).eq("hora", reserva.hora).maybeSingle();
   if (franja) return { ok: false, error: "franja_bloqueada" };
 
-  const { error } = await serviceClient
-    .from("reservas")
-    .update({ estado: "confirmada" })
-    .eq("id", id);
-  if (error) return { ok: false, error: String(error) };
+  const { error } = await guardarFila("reservas", id, { estado: "confirmada", duracion_min: null }, { con018: { salida_at: null } });
+  if (error) return { ok: false, error };
 
   revalidatePath("/admin", "layout");
   return { ok: true };
@@ -615,8 +614,10 @@ export async function approveReserva(
       cancel_token: reserva.cancel_token,
       idioma: reserva.idioma,
     });
+    await anotarEmail(id, true);
   } catch (err) {
     console.error("[EMAIL_FAILED] Approve email failed:", err);
+    await anotarEmail(id, false, "No le llegó el email de reserva aprobada");
   }
 
   revalidatePath("/admin", "layout");
@@ -680,6 +681,7 @@ export async function createWalkin(data: {
   const cancelToken = randomUUID();
   const [wfy, wfm, wfd] = data.fecha.split("-").map(Number);
   const walkinTokenExpiry = new Date(Date.UTC(wfy, wfm - 1, wfd + 7)).toISOString();
+  const llega = data.fecha <= fechaServicioBarcelona();
 
   const { error } = await serviceClient.from("reservas").insert({
     id,
@@ -692,7 +694,8 @@ export async function createWalkin(data: {
     fecha: data.fecha,
     hora: data.hora.length === 5 ? data.hora + ":00" : data.hora,
     personas: data.personas,
-    estado: "llegado" as const,
+    // Con fecha de otro día aún no ha llegado nadie: queda como reserva esperada
+    estado: llega ? ("llegado" as const) : ("confirmada" as const),
     notas_cliente: data.notas_cliente || null,
     idioma: "es" as const,
   });
@@ -701,6 +704,8 @@ export async function createWalkin(data: {
     console.error("Error creating walkin:", error);
     return { ok: false, error: String(error) };
   }
+  // Ya están sentados: se quedan en la mesa que les toca y el motor no los mueve
+  if (llega) await fijarMesaAlLlegar("reservas", id);
 
   // Upsert cliente si hay email real
   if (data.email) {
@@ -819,13 +824,26 @@ export async function modificarReserva(
   const [fy, fm, fd] = updates.fecha.split("-").map(Number);
   const newExpiry = new Date(Date.UTC(fy, fm - 1, fd + 7)).toISOString();
 
-  const { error } = await serviceClient
-    .from("reservas")
+  const cambios: Record<string, unknown> = {
+    fecha: updates.fecha,
+    hora,
+    cancel_token: newToken,
+    cancel_token_expires_at: newExpiry,
     // nueva fecha u hora: vuelve a tocar recordatorio y reconfirmación
-    .update({ fecha: updates.fecha, hora, cancel_token: newToken, cancel_token_expires_at: newExpiry, recordatorio_enviado: false, reconfirmado: false })
-    .eq("cancel_token", token);
+    recordatorio_enviado: false,
+    reconfirmado: false,
+  };
+  // Las mesas puestas a mano eran para el día que tenía
+  if (updates.fecha !== reserva.fecha) Object.assign(cambios, { mesas_fijadas: null, duracion_min: null });
+  const { n, error } = await guardarFila("reservas", reserva.id, cambios, {
+    estados: ["confirmada"],
+    con018: { mesas_previstas: null },
+    token,
+  });
 
   if (error) return { ok: false, error: "generic" };
+  // La han cancelado o cambiado mientras tanto
+  if (n === 0) return { ok: false, error: "cannot_modify" };
 
   // Email al cliente con los datos nuevos y aviso al bar (se esperan: en Vercel lo pendiente puede perderse)
   let emailSent = true;
@@ -840,7 +858,13 @@ export async function modificarReserva(
       personas: reserva.personas,
       cancel_token: newToken,
       idioma: reserva.idioma,
-    }, { cambio: true }).catch((err) => { emailSent = false; console.error(err); }),
+    }, { cambio: true })
+      .then(() => anotarEmail(reserva.id, true))
+      .catch(async (err) => {
+        emailSent = false;
+        console.error("[EMAIL_FAILED] Cambio del cliente:", err);
+        await anotarEmail(reserva.id, false, "No le llegó el email con el cambio");
+      }),
     sendAdminNotification({
       tipo: "modificacion",
       antes: { fecha: reserva.fecha, hora: reserva.hora },

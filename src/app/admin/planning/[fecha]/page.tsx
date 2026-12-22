@@ -1,9 +1,9 @@
 import { notFound } from "next/navigation";
 import { requireSala } from "@/lib/require-admin";
-import { fechaServicioBarcelona, generateTimeSlots } from "@/lib/utils";
+import { fechaServicioBarcelona, generateTimeSlots, minutosServicioAhora } from "@/lib/utils";
 import { planDia, esGrupoGrande, leerCerradas, leerFichas, type FichaCliente, type ReservaPlan } from "@/lib/motor-db";
-import { horasConMesa, nombreOpcion, sugerenciaGrande, MESAS_ARRIBA, MESAS_BAJA, type Opcion } from "@/lib/motor";
-import { horaCierre } from "@/lib/horario";
+import { horasConMesa, minutos, nombreOpcion, sugerenciaGrande, MESAS_ARRIBA, MESAS_BAJA, type Opcion } from "@/lib/motor";
+import { franjasReservables, horaCierre } from "@/lib/horario";
 import { leerNotaDia } from "@/actions/motor";
 import { AutoRefresh } from "@/components/admin/AutoRefresh";
 import { PlanningBoard, type PlanningData, type PlanningReserva } from "@/components/admin/PlanningBoard";
@@ -81,10 +81,12 @@ export default async function PlanningPage({ params: { fecha } }: { params: { fe
   ]);
   const slots = generateTimeSlots();
 
-  // Horas sin mesa para grupos típicos (lo que la web ya no ofrece)
+  // Horas sin mesa para grupos típicos (lo que la web ya no ofrece). Hoy, solo las que quedan por venir.
+  const ahora = fecha === fechaServicioBarcelona() ? minutosServicioAhora() : null;
+  const quedan = franjasReservables(fecha, slots, dia.cfg.cierres).filter((s) => ahora === null || minutos(s) > ahora);
   const sinMesa = [2, 4, 6].map((p) => {
-    const con = new Set(horasConMesa(dia.reservas, slots, p, dia.opciones, dia.cfg.duraciones));
-    return { personas: p, tramos: tramos(slots.filter((s) => !con.has(s))) };
+    const con = new Set(horasConMesa(dia.reservas, quedan, p, dia.opciones, dia.cfg.duraciones));
+    return { personas: p, tramos: tramos(quedan.filter((s) => !con.has(s))) };
   });
 
   const data: PlanningData = {

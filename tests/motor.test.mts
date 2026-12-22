@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import {
   asignar,
   cabe,
+  dondeSentar,
   previstasQueCambian,
   sugerenciaGrande,
   duracionPorHora,
@@ -170,10 +171,11 @@ test("noches llenas: lo que acepta cabe() nunca sale «sin mesa», y nadie cambi
       assert.equal(colocacionValida(todas, despues.asignacion), null);
       assert.deepEqual(despues.sinSitio, [], `noche ${noche}: la reserva ${i} (${nueva.personas} p) se aceptó y alguien queda sin mesa`);
       if (hayHueco) {
-        // Solo vale cambiar de mesa para bajar de planta (arriba → abajo), que es lo que quiere el bar
+        // Solo vale cambiar de mesa para ir a su sitio (de arriba a abajo, o de la 7 a la fila), que es lo que quiere el bar
         const movidas = rs.filter((r) => {
           const a = antes.asignacion.get(r.id)!, b = despues.asignacion.get(r.id)!;
-          return a.id !== b.id && !(a.zona === "arriba" && b.zona === "baja");
+          const aSuSitio = (a.zona === "arriba" && b.zona === "baja") || (a.id.startsWith("7") && !b.id.startsWith("7") && b.zona === "baja");
+          return a.id !== b.id && !aSuSitio;
         });
         assert.deepEqual(movidas.map((r) => r.id), [], `noche ${noche}: había hueco para la reserva ${i} y se movió a otras`);
       }
@@ -224,4 +226,35 @@ test("no propone nada si ponerlo ahí deja a otra reserva sin mesa, o si no cabe
   const rs = [R("otro", "21:00", 10, { fijada: ["7A", "7B"] }), ...["1", "2"].map((m) => R(`p${m}`, "21:00", 2, { fijada: [m] }))];
   assert.equal(sugerenciaGrande(rs, R("g", "21:00", 14), ops), null);
   assert.equal(sugerenciaGrande([], R("g", "21:00", 25), ops), null);
+});
+
+// ── Mesas que acaban de quedar libres y gente ya sentada ─────────────────────
+
+test("quien se sienta en una mesa recién liberada sale en esa mesa, aunque los tramos se pisen", () => {
+  const rs = [
+    R("uno", "20:00", 2, { fijada: ["1"], sentada: true, terminada: true, duracion: 145 }), // se fueron a las 22:25
+    R("dos", "22:15", 2, { fijada: ["1"], sentada: true }),
+  ];
+  const res = asignar(rs, ops);
+  assert.equal(res.asignacion.get("dos")?.id, "1");
+  assert.equal(res.asignacion.get("uno")?.id, "1"); // en el dibujo sigue donde estuvo
+  const sitios = dondeSentar(rs, minutos("22:27"), 2, 90, ops, res).map((d) => d.opcion.id);
+  assert.ok(!sitios.includes("1"));
+});
+
+test("una reserva terminada no quita sitio", () => {
+  const rs = opcionesSala(true).filter((o) => o.mesas.length === 1).map((o) => R(o.id, "20:00", o.max, { fijada: o.mesas, sentada: true, terminada: true }));
+  assert.equal(cabe(rs, R("n", "20:30", 2), ops), true);
+});
+
+test("a quien ya está sentado no se le cambia de mesa, aunque abajo quede sitio", () => {
+  const rs = [R("sentados", "21:00", 4, { prevista: ["8"], sentada: true })];
+  assert.equal(mesaDe(rs, "sentados"), "8");
+});
+
+test("cuando la fila se vacía, la pareja que estaba en la 7 vuelve a la fila y deja la 7 al grupo grande", () => {
+  const rs = [R("pareja", "21:00", 2, { prevista: ["7A"] }), R("grupo", "21:00", 9)];
+  const res = asignar(rs, ops);
+  assert.equal(res.asignacion.get("pareja")?.id, "1");
+  assert.equal(res.asignacion.get("grupo")?.id, "7");
 });
