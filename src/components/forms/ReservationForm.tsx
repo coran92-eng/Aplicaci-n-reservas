@@ -21,6 +21,7 @@ import type { NivelDia } from "@/lib/nivel-dia";
 import { AvisoCierre, HoraPicker, momentoDeHora, type EstadoHora, type Momento } from "@/components/forms/HoraPicker";
 import { franjasReservables, type Cierres } from "@/lib/horario";
 import type { Duraciones } from "@/lib/motor";
+import { avisoDeFecha } from "@/lib/avisos-fecha";
 import Link from "next/link";
 
 function localeCode(locale: string) {
@@ -576,6 +577,9 @@ export function ReservationForm({ franjasBloqueadas, diasCerrados, limiteGrupo, 
                 />
               )}
               {selectedTime && <AvisoCierre fecha={selectedDate} hora={selectedTime} cierres={cierres} duraciones={duraciones} />}
+              {avisoDeFecha(selectedDate) && (
+                <p className="cdm-note" style={{ marginTop: 14 }}>{t(`aviso_${avisoDeFecha(selectedDate)}`)}</p>
+              )}
               {errors.hora && <p className="mt-2 text-xs text-destructive">{errMsg(errors.hora.message)}</p>}
             </div>
           )}

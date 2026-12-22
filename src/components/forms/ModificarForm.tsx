@@ -10,6 +10,7 @@ import { nowBarcelona } from "@/lib/utils";
 import { AvisoCierre, HoraPicker, momentoDeHora, type EstadoHora, type Momento } from "@/components/forms/HoraPicker";
 import { franjasReservables, type Cierres } from "@/lib/horario";
 import type { Duraciones } from "@/lib/motor";
+import { avisoDeFecha } from "@/lib/avisos-fecha";
 
 function getMonthLabel(year: number, month: number, locale: string) {
   const code = locale === "ca" ? "ca-ES" : locale === "en" ? "en-GB" : "es-ES";
@@ -208,6 +209,9 @@ export function ModificarForm({ token, locale, today, maxDate, closedDates, fran
             <p className="cdm-note">{tf("no_slots")}</p>
           )}
           {selectedTime && <AvisoCierre fecha={selectedDate} hora={selectedTime} cierres={cierres} duraciones={duraciones} />}
+          {avisoDeFecha(selectedDate) && (
+            <p className="cdm-note" style={{ marginTop: 14 }}>{tf(`aviso_${avisoDeFecha(selectedDate)}`)}</p>
+          )}
         </div>
       )}
 
