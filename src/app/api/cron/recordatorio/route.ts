@@ -16,15 +16,21 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
+  // Corre a las 10:00 y a las 18:00 UTC (vercel.json). Cada pasada coge las de mañana que aún no
+  // tienen recordatorio. Quien acaba de reservar hace menos de dos horas no recibe el aviso.
+  // Las «sin reserva» (walk-in) llevan una dirección inventada @internal.local: a esas no se escribe.
   const tomorrow = addDaysToDate(todayBarcelona(), 1);
   const supabase = createServiceClient();
+  const hace2Horas = new Date(Date.now() - 2 * 60 * 60 * 1000).toISOString();
 
   const { data, error } = await supabase
     .from("reservas")
     .select("*")
     .eq("fecha", tomorrow)
     .eq("estado", "confirmada")
-    .eq("recordatorio_enviado", false);
+    .eq("recordatorio_enviado", false)
+    .lt("created_at", hace2Horas)
+    .not("email", "ilike", "%@internal.local");
 
   if (error) {
     console.error("[CRON] Error fetching reservas:", error);
