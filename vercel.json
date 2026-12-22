@@ -20,6 +20,14 @@
     {
       "path": "/api/cron/pendientes",
       "schedule": "0 10,15,19 * * *"
+    },
+    {
+      "path": "/api/cron/cleanup-rate-limits",
+      "schedule": "30 4 * * *"
+    },
+    {
+      "path": "/api/cron/limpieza",
+      "schedule": "0 4 1 * *"
     }
   ]
 }
