@@ -31,6 +31,7 @@ import {
   hhmm,
   minutos,
   nombreOpcion,
+  numerosMesas,
   MESAS_ARRIBA,
   MESAS_BAJA,
 } from "@/lib/motor";
@@ -747,7 +748,7 @@ export async function sentarSinReserva(input: {
     cancel_token: randomUUID(),
     cancel_token_expires_at: new Date(Date.UTC(y, mo - 1, d + 7)).toISOString(),
     nombre: nombre ?? "Sin reserva",
-    apellido: nombre ? "· sin reserva" : `· mesa ${input.mesas.join("+")}`,
+    apellido: nombre ? "· sin reserva" : `· mesa ${numerosMesas(input.mesas)}`,
     telefono: "",
     // Dirección interna inventada: así se reconocen los «sin reserva» (y nunca se les escribe)
     email: `walkin-${id}@internal.local`,

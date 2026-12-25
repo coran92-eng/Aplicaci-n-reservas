@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import type { PlanningData, PlanningReserva } from "@/components/admin/PlanningBoard";
-import { hhmm, minutos } from "@/lib/motor";
+import { hhmm, minutos, numeroMesa } from "@/lib/motor";
 import { avisosDe, duracionTexto, horaSalida, minutosTarde, sinAvisosSistema } from "@/lib/sala";
 import { SentarRapido } from "./SentarRapido";
 import { BotonesMesa, Pendiente } from "./piezas";
@@ -11,7 +11,7 @@ import type { Acciones } from "./useAcciones";
 /**
  * Esquema de la sala. Posiciones en % de cada planta: se pueden ajustar al plano real.
  * Planta baja: mesas 1–6 en fila (se juntan seguidas) y la mesa larga 7 con sus extremos A y B.
- * Planta de arriba: 8 y 9 (hasta 6) y la fila 10–13.
+ * Planta de arriba: 27 y 26 (hasta 6; ids 8 y 9) y la fila 25–22 (ids 10–13).
  */
 const PLANTAS: { titulo: string; alto: number; fondo: string; mesas: { m: string; x: number; y: number; w: number; h: number }[] }[] = [
   {
@@ -58,9 +58,9 @@ type Ficha = {
   hasta: number | null;
 };
 
-const nombreMesa = (m: string) => (m === "7A" ? "7 A" : m === "7B" ? "7 B" : m);
+const nombreMesa = (m: string) => (m === "7A" ? "7 A" : m === "7B" ? "7 B" : numeroMesa(m));
 const nombreFicha = (mesas: string[]) =>
-  mesas.length === 2 && mesas.includes("7A") && mesas.includes("7B") ? "7 entera" : mesas.map(nombreMesa).join(" + ");
+  mesas.length === 2 && mesas.includes("7A") && mesas.includes("7B") ? "7 entera" : mesas.map(nombreMesa).sort((a, b) => a.localeCompare(b, "es", { numeric: true })).join(" + ");
 
 export function VistaPlano({
   data,

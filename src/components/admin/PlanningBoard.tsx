@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { ChevronLeft, ChevronRight, Plus, Armchair, AlertTriangle, Type, Clock, Map as MapaIcono, LayoutGrid, ClipboardList, ClipboardCheck, StickyNote, Undo2, Volume2, VolumeX, WifiOff } from "lucide-react";
 import { addDaysToDate, nowBarcelona } from "@/lib/utils";
-import { minutos } from "@/lib/motor";
+import { minutos, numerosMesas } from "@/lib/motor";
 import {
   aplicarCola,
   avisosDe,
@@ -687,7 +687,7 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
                       const varias = r.opcion && r.opcion.mesas.length > 1;
                       const linea2 = [
                         `${r.personas} p`,
-                        varias ? `Mesas ${r.opcion!.mesas.join("+")}` : null,
+                        varias ? `Mesas ${numerosMesas(r.opcion!.mesas)}` : null,
                         r.menu ? menuCorto(r.menu) : null,
                         av.vegetariano ? "🌱" : null,
                         av.celebracion ? "🎂" : null,

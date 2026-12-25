@@ -10,6 +10,10 @@ import {
   duracionPorHora,
   minutos,
   opcionesSala,
+  nombreOpcion,
+  numeroMesa,
+  MESAS_ARRIBA,
+  MESAS_BAJA,
   type Opcion,
   type ReservaMotor,
 } from "../src/lib/motor.ts";
@@ -273,4 +277,20 @@ test("los grupos de 7 o más van a la 7 entera, y nunca a un lado si en el otro 
   for (const n of [7, 8, 10, 11]) assert.equal(mesaDe([R("g", "21:00", n)], "g"), "7", `${n} personas`);
   const conGente = [R("otro", "21:00", 4, { fijada: ["7A"], sentada: true }), R("g", "21:00", 8)];
   assert.ok(!asignar(conGente, ops).asignacion.get("g")!.mesas.some((m) => m.startsWith("7")));
+});
+
+test("los números de arriba: 27 a 22 en pantalla, con los ids de siempre por dentro", () => {
+  assert.deepEqual(MESAS_ARRIBA.map(numeroMesa), ["27", "26", "25", "24", "23", "22"]);
+  assert.deepEqual(MESAS_BAJA.map(numeroMesa), MESAS_BAJA);
+  const nombre = (id: string) => nombreOpcion(ops.find((o) => o.id === id)!);
+  assert.equal(nombre("8"), "Mesa 27");
+  assert.equal(nombre("9"), "Mesa 26");
+  assert.equal(nombre("10"), "Mesa 25");
+  assert.equal(nombre("13"), "Mesa 22");
+  assert.equal(nombre("11+12"), "Mesas 23+24");
+  assert.equal(nombre("10+11+12+13"), "Mesas 22+23+24+25");
+  assert.equal(nombre("2+3"), "Mesas 2+3");
+  assert.equal(nombre("7"), "7 entera");
+  // Ningún nombre se repite: dos mesas no pueden salir con el mismo número
+  assert.equal(new Set(ops.map(nombreOpcion)).size, ops.length);
 });

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Check } from "lucide-react";
 import type { PlanningData, PlanningReserva } from "@/components/admin/PlanningBoard";
-import { duracionPorHora, hhmm } from "@/lib/motor";
+import { duracionPorHora, hhmm, numerosMesas } from "@/lib/motor";
 import { mesasLibresAhora } from "@/lib/sala";
 import { etiquetaMesa } from "./comun";
 import { Ventana } from "./piezas";
@@ -94,7 +94,7 @@ export function Llegada({
                 ))}
               </div>
               <button type="button" disabled={!juntas.length} onClick={() => onLlegado(juntas)} className={`${BOTON_PRINCIPAL} mt-2`}>
-                Sentar en {juntas.length ? juntas.join("+") : "…"}
+                Sentar en {juntas.length ? numerosMesas(juntas) : "…"}
               </button>
             </div>
           )}

@@ -7,7 +7,7 @@
 //     cabeceras (2 juntas = 6, 3 = 8…). La fila no se junta con la 7.
 //   · Mesa 7, grande: dos grupos en los extremos (máx. 5 cada uno) o un grupo que la ocupa entera
 //     (de 6 en adelante; con mesitas auxiliares hasta 18).
-//   · Planta de arriba (siempre abierta): 8 y 9 de 6, fijas; 10 a 13 de 2, móviles,
+//   · Planta de arriba (siempre abierta): 8 y 9 de 6, fijas; 10 a 13 de 2, móviles (en el bar: 27, 26 y 25 a 22),
 //     juntables como la fila de abajo (las cuatro con cabeceras = 10).
 //   · La terraza queda fuera del motor.
 //
@@ -72,6 +72,20 @@ export const DURACIONES_POR_DEFECTO: Duraciones = { desayuno: 60, comida: 90, ta
 export const MESAS_BAJA = ["1", "2", "3", "4", "5", "6", "7A", "7B"]; // orden del planning: 1–6 y luego el 7
 export const MESAS_ARRIBA = ["8", "9", "10", "11", "12", "13"];
 
+/**
+ * El número que lleva cada mesa en el bar, cuando no es el mismo que su id. Arriba se renumeraron
+ * el 25/12/2026 (Coran). El id de dentro NO cambia: está guardado en las reservas (mesas_fijadas y
+ * mesas_previstas), y así ninguna reserva se mueve de sitio. En pantalla, siempre `numeroMesa`.
+ */
+export const NUMERO_MESA: Record<string, string> = { "8": "27", "9": "26", "10": "25", "11": "24", "12": "23", "13": "22" };
+
+/** El número de una mesa tal y como lo ve el equipo: "8" → "27"; "3" → "3"; "7A" → "7A". */
+export const numeroMesa = (id: string): string => NUMERO_MESA[id] ?? id;
+
+/** Varias mesas juntas, de menor a mayor: ["10", "11"] → "24+25". */
+export const numerosMesas = (ids: string[], entre = "+"): string =>
+  ids.map(numeroMesa).sort((a, b) => a.localeCompare(b, "es", { numeric: true })).join(entre);
+
 const FILA_BAJA = ["1", "2", "3", "4", "5", "6"];
 const FILA_ARRIBA = ["10", "11", "12", "13"];
 
@@ -125,10 +139,10 @@ export function opcionesSala(arribaAbierta: boolean, cfg: { mesa7Desde?: number 
 
 /** Nombre corto para el panel: "1+2", "7 (extremo)", "7 entera"… */
 export function nombreOpcion(o: Opcion): string {
-  if (o.tipo === "manual") return `Mesas ${o.mesas.join("+")} (a mano)`;
+  if (o.tipo === "manual") return `Mesas ${numerosMesas(o.mesas)} (a mano)`;
   if (o.tipo === "extremo") return `7 · extremo ${o.id === "7A" ? "A" : "B"}`;
   if (o.tipo === "entera") return "7 entera";
-  return o.mesas.length > 1 ? `Mesas ${o.id}` : `Mesa ${o.id}`;
+  return o.mesas.length > 1 ? `Mesas ${numerosMesas(o.mesas)}` : `Mesa ${numeroMesa(o.id)}`;
 }
 
 /** "19:30" → 1170; las 00:xx–05:xx son la madrugada de ese mismo servicio (24:xx–29:xx). */

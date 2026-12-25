@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { ClipboardCheck, Printer } from "lucide-react";
 import type { PlanningData, PlanningReserva } from "@/components/admin/PlanningBoard";
+import { numerosMesas } from "@/lib/motor";
 import { eur, paisDe, senalADescontar } from "@/lib/sala";
 import { FUENTE, avisosReserva, notasDe } from "./comun";
 import { Cerradas } from "./Cerradas";
@@ -180,7 +181,7 @@ export function HojaServicio({
               return (
                 <tr key={r.id} className={`border-t border-cdm-linea align-top ${av.alergia ? "bg-tarde-fondo print:bg-white" : ""}`}>
                   <td className="px-2 py-1.5 font-bold tabular-nums">{r.hora}</td>
-                  <td className="px-2 py-1.5 font-bold">{r.opcion ? r.opcion.mesas.join("+") : <span className="text-tarde-fuerte">sin mesa</span>}</td>
+                  <td className="px-2 py-1.5 font-bold">{r.opcion ? numerosMesas(r.opcion.mesas) : <span className="text-tarde-fuerte">sin mesa</span>}</td>
                   <td className="px-2 py-1.5">
                     {r.nombre}
                     {pais && <span className="ml-1 rounded bg-cdm-crema px-1 text-sm text-cdm-tinta print:text-[10px]">{pais}</span>}

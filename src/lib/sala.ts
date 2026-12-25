@@ -2,6 +2,7 @@
  * Ayudas para la sala (planning, vista Ahora, plano y hoja de servicio).
  * Funciones puras: se usan en el navegador y se prueban sin servidor.
  */
+import { numerosMesas } from "./motor";
 
 /** «Intolerància» → «intolerancia»: sin acentos y en minúsculas, para buscar palabras. */
 export function sinAcentos(s: string): string {
@@ -277,7 +278,7 @@ export function aplicarCola<T extends Tramo & { id: string; fijada?: boolean; op
         const opcion = x.mesas
           ? (opciones.find((o) => o.mesas.length === x.mesas!.length && o.mesas.every((m) => x.mesas!.includes(m))) ?? {
               id: x.mesas.join("+"),
-              nombre: `Mesas ${x.mesas.join("+")}`,
+              nombre: `${x.mesas.length > 1 ? "Mesas" : "Mesa"} ${numerosMesas(x.mesas)}`,
               mesas: x.mesas,
             })
           : r.opcion;

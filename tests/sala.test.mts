@@ -1,7 +1,10 @@
 // Pruebas de las ayudas de sala (funciones puras). `npm test`.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import {
+import { register } from "node:module";
+
+register("./_resolver.mjs", import.meta.url);
+const {
   coincideBusqueda,
   emailPendiente,
   ocupacionReal,
@@ -22,7 +25,7 @@ import {
   sinMarcar,
   textoFicha,
   trasEnviar,
-} from "../src/lib/sala.ts";
+} = await import("../src/lib/sala.ts");
 
 const cena = { estado: "llegado", inicio: 20 * 60, duracion: 135, terminada: false }; // 20:00–22:15
 
@@ -257,4 +260,10 @@ test("un «Ha llegado» parado por mesa ocupada no se pinta, ni lo que venga det
   assert.equal(a.pendiente, undefined);
   assert.equal(siguienteEnCola(cola), undefined);
   assert.equal(siguienteEnCola([...cola, { id: "b", tipo: "app", accion: "no_show", nombre: "Kim" }])?.id, "b");
+});
+
+test("al sentar en mesas juntadas sin red, sale el número de la mesa, no su id", () => {
+  const [r] = aplicarCola([res({ id: "a" })], [{ id: "a", accion: "llegado", mesas: ["8", "9"] } as never], [], 21 * 60);
+  assert.equal((r as { opcion: { id: string; nombre: string } }).opcion.nombre, "Mesas 26+27");
+  assert.equal((r as { opcion: { id: string; nombre: string } }).opcion.id, "8+9");
 });

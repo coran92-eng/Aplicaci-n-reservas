@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import type { PlanningData, PlanningReserva } from "@/components/admin/PlanningBoard";
+import { numeroMesa } from "@/lib/motor";
 import { avisosDe, eur, paisDe, senalADescontar, sinAvisosSistema } from "@/lib/sala";
 
 export const FUENTE: Record<PlanningReserva["fuente"], string> = {
@@ -16,7 +17,7 @@ export const FUENTE: Record<PlanningReserva["fuente"], string> = {
 export function etiquetaMesa(m: string) {
   if (m === "7A") return "7 · A";
   if (m === "7B") return "7 · B";
-  return `Mesa ${m}`;
+  return `Mesa ${numeroMesa(m)}`;
 }
 
 /** Cuántos caben en una mesa sola (para sentar sin reserva desde la vista Ahora o el plano). */
