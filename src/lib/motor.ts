@@ -51,6 +51,8 @@ export interface ReservaMotor {
   sentada?: boolean;
   /** Ya se han ido: su mesa se sigue dibujando donde estuvo, pero no se la quita a nadie */
   terminada?: boolean;
+  /** Ya es su turno: conserva la mesa que tiene pase lo que pase; solo la cambia alguien a mano (mesaQuieta) */
+  quieta?: boolean;
 }
 
 export interface Resultado {
@@ -494,6 +496,24 @@ function aSuSitio(orden: ReservaMotor[], mapa: Mapa, oc: Ocupacion, opciones: Op
   }
 }
 
+/**
+ * Mesas fijas durante el turno (Coran, 25/12/2026: «que durante el turno no cambien las mesas»).
+ * Desde la hora `desde`, las reservas de antes de `hasta` se quedan en la mesa que tienen.
+ */
+export const TURNOS_FIJOS = [
+  { desde: 8 * 60, hasta: 12 * 60 }, // desayunos
+  { desde: 11 * 60, hasta: 18 * 60 }, // mediodía y tarde
+  { desde: 18 * 60, hasta: 30 * 60 }, // noche
+];
+/** Y siempre, desde una hora antes de que llegue cada una (en Nochebuena la cena empieza a las 18:00). */
+export const QUIETA_ANTES_MIN = 60;
+
+/** ¿Tiene que quedarse en su mesa una reserva de las `inicio`? `ahora`: null si no es hoy. */
+export function mesaQuieta(inicio: number, ahora: number | null): boolean {
+  if (ahora === null) return false;
+  return inicio - ahora <= QUIETA_ANTES_MIN || TURNOS_FIJOS.some((t) => ahora >= t.desde && inicio < t.hasta);
+}
+
 /** Mesas que no se tocan: las puestas a mano y, si ya están sentados, las que tienen. */
 function mesasPuestas(r: ReservaMotor): string[] | null {
   if (r.fijada?.length) return r.fijada;
@@ -505,6 +525,10 @@ function mesasPuestas(r: ReservaMotor): string[] | null {
  * mesa a la vez, se la queda la que ya está sentada). Después el resto: si tienen mesa prevista, la conservan y solo
  * se recoloca lo imprescindible (colocarEstable); si ninguna la tiene, el día se coloca desde cero
  * (colocarDesdeCero) y, si aun así alguien se queda sin mesa, se busca otra colocación (reparar).
+ *
+ * Las quietas (ya es su turno) no se mueven ni aunque en su mesa siga sentada otra gente: salen las
+ * dos en la misma mesa y la pantalla avisa (mesasPilladas en sala.ts). Solo cede su sitio una quieta
+ * si alguien ha puesto a mano a otra reserva en su mesa.
  */
 export function asignar(reservas: ReservaMotor[], opciones: Opcion[], presupuesto = 6000): Resultado {
   const oc: Ocupacion = new Map();
@@ -519,15 +543,22 @@ export function asignar(reservas: ReservaMotor[], opciones: Opcion[], presupuest
   }
   const vivas = reservas.filter((r) => !r.terminada);
 
-  const aMano = vivas.filter(mesasPuestas).sort((a, b) => Number(Boolean(b.sentada)) - Number(Boolean(a.sentada)));
-  for (const r of aMano) {
-    const op = opcionDeMesas(mesasPuestas(r)!, opciones);
-    if (op && libre(oc, op, r.inicio, fin(r))) {
+  // Por este orden: los sentados, las puestas a mano y las quietas en la mesa que ya tenían
+  const suyas = (r: ReservaMotor) => mesasPuestas(r) ?? (r.quieta && r.prevista?.length ? r.prevista : null);
+  const rango = (r: ReservaMotor) => (r.sentada ? 0 : r.fijada?.length ? 1 : 2);
+  const conSitio = vivas.filter(suyas).sort((a, b) => rango(a) - rango(b));
+  const ocEsperan: Ocupacion = new Map(); // las mismas mesas, sin contar a los que ya están sentados
+  for (const r of conSitio) {
+    const op = opcionDeMesas(suyas(r)!, opciones);
+    const espera = r.quieta && !r.sentada;
+    const sirve = op && (rango(r) < 2 || op.max >= r.personas); // si ahora son más, hay que buscarles otra
+    if (op && sirve && libre(espera ? ocEsperan : oc, op, r.inicio, fin(r))) {
       ocupar(oc, op, r.inicio, fin(r), r.id);
+      if (!r.sentada) ocupar(ocEsperan, op, r.inicio, fin(r), r.id);
       asignacion.set(r.id, op);
     } else libres.push(r);
   }
-  for (const r of vivas) if (!mesasPuestas(r)) libres.push(r);
+  for (const r of vivas) if (!suyas(r)) libres.push(r);
   libres.sort(porLlegada);
 
   const hayPrevistas = libres.some((r) => r.prevista && r.prevista.length);
@@ -636,7 +667,9 @@ export function sugerenciaGrande(existentes: ReservaMotor[], grupo: ReservaMotor
   for (const o of candidatas(grupo, opciones, coste)) {
     const res = asignar([...existentes, { ...grupo, fijada: o.mesas }], opciones, 4000);
     const suya = res.asignacion.get(grupo.id);
-    if (res.sinSitio.length <= sinAntes && suya && claveMesas(suya.mesas) === claveMesas(o.mesas)) return o;
+    // Durante el turno no se propone nada que saque de su mesa a una reserva quieta
+    const mueve = existentes.some((r) => r.quieta && !r.terminada && r.prevista?.length && claveMesas(res.asignacion.get(r.id)?.mesas ?? []) !== claveMesas(mesasPuestas(r) ?? r.prevista));
+    if (!mueve && res.sinSitio.length <= sinAntes && suya && claveMesas(suya.mesas) === claveMesas(o.mesas)) return o;
   }
   return null;
 }

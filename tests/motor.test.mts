@@ -11,6 +11,7 @@ import {
   minutos,
   opcionesSala,
   nombreOpcion,
+  mesaQuieta,
   numeroMesa,
   MESAS_ARRIBA,
   MESAS_BAJA,
@@ -293,4 +294,60 @@ test("los números de arriba: 27 a 22 en pantalla, con los ids de siempre por de
   assert.equal(nombre("7"), "7 entera");
   // Ningún nombre se repite: dos mesas no pueden salir con el mismo número
   assert.equal(new Set(ops.map(nombreOpcion)).size, ops.length);
+});
+
+// ── Mesas quietas durante el turno (Coran, 25/12/2026) ──
+
+test("las reservas se quedan quietas a las 11:00 (mediodía) y a las 18:00 (noche), o una hora antes de llegar", () => {
+  const q = (h: string, ahora: string) => mesaQuieta(minutos(h), minutos(ahora));
+  assert.equal(mesaQuieta(minutos("21:00"), null), false); // otro día
+  assert.equal(q("13:30", "10:59"), false);
+  assert.equal(q("13:30", "11:00"), true);
+  assert.equal(q("17:45", "11:00"), true);
+  assert.equal(q("21:00", "17:59"), false);
+  assert.equal(q("21:00", "18:00"), true);
+  assert.equal(q("00:15", "18:00"), true);
+  assert.equal(q("18:00", "16:59"), false);
+  assert.equal(q("18:00", "17:00"), true); // Nochebuena
+  assert.equal(q("20:00", "20:30"), true); // va tarde
+});
+
+test("quieta: si en su mesa siguen sentados, no se mueve (y sin turno, sí)", () => {
+  const sentados = R("s", "19:00", 2, { fijada: ["5"], sentada: true, duracion: 200 }); // siguen hasta las 22:20
+  const espera = (quieta: boolean) => R("e", "21:00", 2, { prevista: ["5"], quieta });
+  assert.equal(mesaDe([sentados, espera(true)], "e"), "5");
+  assert.equal(mesaDe([sentados, espera(true)], "s"), "5");
+  assert.notEqual(mesaDe([sentados, espera(false)], "e"), "5");
+  // Puesta a mano, igual
+  assert.equal(mesaDe([sentados, R("e", "21:00", 2, { fijada: ["5"], quieta: true })], "e"), "5");
+});
+
+test("quieta: aunque se libere una mesa abajo o en la fila, no cambia de sitio", () => {
+  const rs = (quieta: boolean) => [R("arriba", "21:00", 2, { prevista: ["10"], quieta }), R("en7", "21:00", 2, { prevista: ["7A"], quieta })];
+  assert.equal(mesaDe(rs(true), "arriba"), "10");
+  assert.equal(mesaDe(rs(true), "en7"), "7A");
+  assert.notEqual(mesaDe(rs(false), "arriba"), "10");
+  assert.notEqual(mesaDe(rs(false), "en7"), "7A");
+});
+
+test("quieta: una reserva nueva solo entra si cabe sin mover a nadie", () => {
+  // Fila de abajo y 7 llenas de parejas; arriba solo quedan sueltas 10 y 12: 4 personas ahí sí caben (se juntan)
+  const lleno = ["1", "2", "3", "4", "5", "6", "7A", "7B", "8", "9", "11", "13"].map((m, i) => R("r" + i, "21:00", 2, { prevista: [m], quieta: true }));
+  assert.ok(cabe(lleno, R("n", "21:00", 2), ops));
+  assert.ok(cabe(lleno, R("n", "21:00", 6), ops));
+  assert.ok(!cabe(lleno, R("n", "21:00", 7), ops));
+  const sinSueltas = [...lleno, R("x", "21:00", 2, { prevista: ["10"], quieta: true }), R("y", "21:00", 2, { prevista: ["12"], quieta: true })];
+  assert.ok(!cabe(sinSueltas, R("n", "21:00", 2), ops));
+  // Y las demás siguen donde estaban
+  const con = asignar([...lleno, R("n", "21:00", 6)], ops).asignacion;
+  for (const r of lleno) assert.deepEqual(con.get(r.id)?.mesas, r.prevista);
+});
+
+test("quieta: cede la mesa si alguien pone ahí a otra a mano, y busca sitio si ahora son más", () => {
+  const rs = [R("q", "21:00", 2, { prevista: ["3"], quieta: true }), R("m", "21:00", 2, { fijada: ["3"], quieta: true })];
+  assert.equal(mesaDe(rs, "m"), "3");
+  assert.notEqual(mesaDe(rs, "q"), "3");
+  assert.ok(mesaDe(rs, "q"));
+  const mas = asignar([R("q", "21:00", 5, { prevista: ["3"], quieta: true })], ops).asignacion.get("q");
+  assert.ok(mas && mas.max >= 5);
 });

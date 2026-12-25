@@ -11,6 +11,7 @@ import {
   diaAlQueSaltar,
   eur,
   menuCorto,
+  mesasPilladas,
   minutosTarde,
   paisDe,
   ponerAlDia,
@@ -22,7 +23,7 @@ import {
   type Ocupante,
 } from "@/lib/sala";
 import { sentarSinReserva, terminarReserva } from "@/actions/motor";
-import { FUENTE, etiquetaMesa, notasDe } from "@/components/admin/planning/comun";
+import { BotonConfirmar, FUENTE, etiquetaMesa, notasDe } from "@/components/admin/planning/comun";
 import { VistaAhora } from "@/components/admin/planning/VistaAhora";
 import { VistaPlano } from "@/components/admin/planning/VistaPlano";
 import { HojaServicio } from "@/components/admin/planning/HojaServicio";
@@ -38,6 +39,7 @@ import { SelectorDia } from "@/components/admin/planning/SelectorDia";
 import { AvisoNuevas, useReservasNuevas } from "@/components/admin/planning/ReservasNuevas";
 import { Toasts } from "@/components/admin/planning/Toasts";
 import { Ventana } from "@/components/admin/planning/piezas";
+import { BarraReserva, FilaMesa, ZonaArrastrar } from "@/components/admin/planning/Arrastrar";
 import { useAcciones } from "@/components/admin/planning/useAcciones";
 import { MesaOcupada } from "@/components/admin/planning/MesaOcupada";
 import { NoCabe } from "@/components/admin/planning/NoCabe";
@@ -251,11 +253,20 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
     return n.getHours() < 6 ? m + 24 * 60 : m;
   })();
 
+  // Recién arrastradas: se ven ya en su mesa nueva mientras se guarda
+  const [movidas, setMovidas] = useState<Record<string, string[]> | null>(null);
+
   // Lo que se enseña: lo del servidor, puesto al minuto y con lo que aún está sin enviar
   const data = useMemo<PlanningData>(() => {
     const ver = (l: PlanningReserva[]) => aplicarCola(l.map((r) => ponerAlDia(r, ahoraMin)), cola, delServidor.opciones, ahoraMin);
-    return { ...delServidor, reservas: ver(delServidor.reservas), grandes: ver(delServidor.grandes) };
-  }, [delServidor, cola, ahoraMin]);
+    const enSuMesa = (r: PlanningReserva) => {
+      const mesas = movidas?.[r.id];
+      const o = mesas && delServidor.opciones.find((x) => x.mesas.length === mesas.length && x.mesas.every((m) => mesas.includes(m)));
+      return o ? { ...r, opcion: o, fijada: true } : r;
+    };
+    return { ...delServidor, reservas: ver(delServidor.reservas).map(enSuMesa), grandes: ver(delServidor.grandes) };
+  }, [delServidor, cola, ahoraMin, movidas]);
+  useEffect(() => setMovidas(null), [delServidor]);
 
   // Franja con la que se abre: hoy, la del servicio en curso; otro día, la que tiene reservas
   // (si hay a mediodía y por la noche, el día entero, para que no se esconda ninguna).
@@ -390,6 +401,9 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
       if (r.estado === "llegado" && !r.terminada) turnos[r.id] = siguienteLlegada(r, todas, ahoraMin);
     }
   }
+
+  // Durante el turno la app no mueve a nadie: si en su mesa siguen otros, se avisa y decide el bar
+  const pilladas = ahoraMin !== null ? mesasPilladas(data.reservas, ahoraMin) : [];
 
   const sinSitio = data.reservas.filter((r) => !r.opcion);
   const { ini, fin } = VISTAS[vista];
@@ -551,6 +565,28 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
         </div>
       )}
 
+      {/* En «Ahora» ya lo dice la ficha de cada mesa */}
+      {(modo === "planning" || modo === "plano") && pilladas.length > 0 && (
+        <ul className="mb-2 divide-y-2 divide-tarde-borde rounded-xl border-2 border-tarde-borde bg-tarde-fondo px-3 print:hidden" role="alert">
+          {pilladas.map(({ espera, sentados, mesa }) => (
+            <li key={espera.id} data-pillada className="flex flex-wrap items-center gap-2 py-1">
+              <p className="flex min-w-0 flex-1 basis-72 items-center gap-2 text-base text-tarde-texto">
+                <AlertTriangle className="h-5 w-5 shrink-0" aria-hidden="true" />
+                <span>
+                  <b>{etiquetaMesa(mesa)}:</b> aún están los de {sentados.nombre}. {espera.inicio <= (ahoraMin ?? 0) ? "Ya es la hora de" : `A las ${espera.hora} llega`} <b>{espera.nombre}</b> ({espera.personas} p).
+                </span>
+              </p>
+              <BotonConfirmar onConfirm={() => acciones.seHanIdo(sentados)} disabled={sentados.pendiente === "se_han_ido"} confirmar="¿Seguro? Toca otra vez" className={`${BTN} !px-3`}>
+                Se han ido
+              </BotonConfirmar>
+              <button type="button" className={`${BTN} !border-tarde-fuerte !px-3 !text-tarde-fuerte`} onClick={() => setSelId(espera.id)}>
+                Darle otra mesa
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+
       {modo === "ahora" && ahoraMin !== null && (
         <VistaAhora data={data} ahoraMin={ahoraMin} grande={grande} nuevas={nuevas} turnos={turnos} acciones={acciones} onAbrir={abrir} onLlegar={llegar} onSentar={sentar} />
       )}
@@ -620,7 +656,14 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
         </p>
       )}
 
+      {!pasado && (
+        <p className="mt-2 text-base text-cdm-gris print:hidden">
+          <b className="text-cdm-tinta">Para cambiar de mesa:</b> mantén el dedo sobre la reserva y arrástrala.{esHoy && " Durante el turno, la app no mueve a nadie."}
+        </p>
+      )}
+
       {/* Cuadrante: mesas × horas */}
+      <ZonaArrastrar data={data} acciones={acciones} onMovida={setMovidas}>
       <div className={`mt-2 overflow-x-auto ${TARJETA}`}>
         <div style={{ width: ancho + COL_MESA }} className="relative">
           {/* Eje de horas */}
@@ -667,7 +710,7 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
                   >
                     {etiquetaMesa(mesa)}
                   </div>
-                  <div className={`relative ${grande ? "h-16" : "h-12"}`} style={{ width: ancho }}>
+                  <FilaMesa mesa={mesa} className={`relative ${grande ? "h-16" : "h-12"}`} style={{ width: ancho }}>
                     {horasEje.map((m) => (
                       <span key={m} className="absolute top-0 bottom-0 w-px bg-cdm-linea/70" style={{ left: (m - ini) * PX_MIN }} />
                     ))}
@@ -696,8 +739,10 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
                         r.fuente === "thefork" || r.fuente === "whatsapp" || r.fuente === "telefono" || r.fuente === "otra" ? FUENTE[r.fuente] : null,
                       ].filter(Boolean).join(" · ");
                       return (
-                        <button
+                        <BarraReserva
                           key={r.id}
+                          r={r}
+                          fija={pasado || r.terminada || Boolean(r.pendiente)}
                           onClick={() => setSelId(r.id)}
                           className={`absolute top-1 z-[3] flex flex-col justify-center rounded-lg px-2 text-left leading-tight overflow-hidden shadow-sm ${grande ? "text-base" : "text-sm"} ${colorBarra(r, tarde)} ${esNueva(r.id) ? "ring-2 ring-fuchsia-500 ring-offset-1" : ""}`}
                           style={{ left: left + 1, width: w, height: filas * (alto + 1) - 9 }}
@@ -734,16 +779,18 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
                           </span>
                           <span className="block truncate">{linea2}</span>
                           {filas > 1 && notasTxt && <span className="mt-0.5 block truncate">📝 {notasTxt}</span>}
-                        </button>
+                        </BarraReserva>
                       );
                     })}
-                  </div>
+                  </FilaMesa>
                 </div>
               </div>
             );
           })}
         </div>
       </div>
+
+      </ZonaArrastrar>
 
       {/* Lo que la web ya no ofrece */}
       <div className={`mt-4 p-4 ${TARJETA}`}>

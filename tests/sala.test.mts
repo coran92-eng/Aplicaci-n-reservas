@@ -6,6 +6,8 @@ import { register } from "node:module";
 register("./_resolver.mjs", import.meta.url);
 const {
   coincideBusqueda,
+  destinoAlSoltar,
+  mesasPilladas,
   emailPendiente,
   ocupacionReal,
   partirNombre,
@@ -267,3 +269,65 @@ test("al sentar en mesas juntadas sin red, sale el número de la mesa, no su id"
   assert.equal((r as { opcion: { id: string; nombre: string } }).opcion.nombre, "Mesas 26+27");
   assert.equal((r as { opcion: { id: string; nombre: string } }).opcion.id, "8+9");
 });
+
+// ── Arrastrar reservas ──
+{
+  const { opcionesSala, nombreOpcion, MESAS_BAJA, MESAS_ARRIBA } = await import("../src/lib/motor.ts");
+  const orden = [...MESAS_BAJA, ...MESAS_ARRIBA];
+  const ops = opcionesSala(true).map((o) => ({ mesas: o.mesas, nombre: nombreOpcion(o), max: o.max }));
+  const G = (id: string, mesas: string[], personas: number, h = 21, extra: Record<string, unknown> = {}) => ({
+    id, nombre: id, personas, estado: "confirmada", hora: `${h}:00`, inicio: h * 60, duracion: 135, opcion: { mesas }, ...extra,
+  });
+  const soltar = (r: ReturnType<typeof G>, mesa: string, rs: ReturnType<typeof G>[]) => destinoAlSoltar(r, mesa, rs, ops, orden);
+
+  test("arrastrar a una mesa libre: se queda ahí; en la suya, no pasa nada", () => {
+    const a = G("a", ["10"], 2);
+    assert.deepEqual(soltar(a, "3", [a]), { tipo: "libre", mesas: ["3"], nombre: "Mesa 3" });
+    assert.deepEqual(soltar(a, "8", [a]), { tipo: "libre", mesas: ["8"], nombre: "Mesa 27" });
+    assert.deepEqual(soltar(a, "10", [a]), { tipo: "igual" });
+  });
+
+  test("arrastrar un grupo que no cabe en una mesa: junta la de al lado que esté libre", () => {
+    const a = G("a", ["8"], 4), b = G("b", ["3"], 2);
+    assert.deepEqual(soltar(a, "1", [a, b]), { tipo: "libre", mesas: ["1", "2"], nombre: "Mesas 1+2" });
+    assert.deepEqual(soltar(a, "2", [a, b]), { tipo: "libre", mesas: ["1", "2"], nombre: "Mesas 1+2" }); // la 3 está cogida
+    const seis = G("s", ["8"], 6);
+    const d = soltar(seis, "7A", [seis]);
+    assert.ok(d.tipo === "libre" && d.mesas.join() === "7A,7B");
+    assert.equal(soltar(G("z", ["7A", "7B"], 25), "1", []).tipo, "no_caben");
+  });
+
+  test("arrastrar encima de otra reserva: se cambian una por otra si caben las dos", () => {
+    const a = G("a", ["10"], 2), b = G("b", ["3"], 2);
+    const d = soltar(a, "3", [a, b]);
+    assert.ok(d.tipo === "cambio" && d.con.id === "b" && d.suyas.join() === "10" && d.suyo === "Mesa 25");
+    // Si comparten una mesa, la otra se queda con la que sobra: 11+12 encima de la 13 → 12+13, y la otra a la 11
+    const cuatro = G("c", ["11", "12"], 4), dos = G("d", ["13"], 2);
+    const e = soltar(cuatro, "13", [cuatro, dos]);
+    assert.ok(e.tipo === "cambio" && e.mesas.join() === "12,13" && e.suyas.join() === "11");
+    // A otra hora no estorba
+    assert.equal(soltar(a, "3", [a, G("b", ["3"], 2, 13)]).tipo, "libre");
+    // La otra no cabe en la mía: no se propone
+    const grande = G("g", ["7A"], 5);
+    assert.equal(soltar(a, "7A", [a, grande]).tipo, "ocupada");
+    // Ni si en la mía, a la hora de la otra, hay alguien más
+    const tarde = G("t", ["10"], 2, 19), antes = G("p", ["3"], 2, 20);
+    assert.equal(soltar(a, "3", [a, antes, tarde]).tipo, "ocupada");
+  });
+
+  test("arrastrar donde siguen sentados: no se puede", () => {
+    const a = G("a", ["10"], 2), s = G("s", ["3"], 2, 20, { estado: "llegado" });
+    const d = soltar(a, "3", [a, s]);
+    assert.ok(d.tipo === "sentados" && d.con.id === "s");
+    assert.equal(soltar(a, "3", [a, { ...s, terminada: true }]).tipo, "libre"); // ya se han ido
+  });
+
+  test("aviso cuando en la mesa de quien llega siguen otros", () => {
+    const s = G("s", ["5"], 2, 19, { estado: "llegado", duracion: 125 }); // hasta las 21:05
+    const e = G("e", ["5"], 2, 21);
+    assert.equal(mesasPilladas([s, e], 20 * 60 + 20).length, 0); // falta más de media hora
+    assert.deepEqual(mesasPilladas([s, e], 20 * 60 + 40).map((x) => [x.espera.id, x.sentados.id, x.mesa]), [["e", "s", "5"]]);
+    assert.equal(mesasPilladas([{ ...s, terminada: true }, e], 20 * 60 + 40).length, 0);
+    assert.equal(mesasPilladas([{ ...s, duracion: 100 }, e], 20 * 60 + 40).length, 0); // se van antes
+  });
+}

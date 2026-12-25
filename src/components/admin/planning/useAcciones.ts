@@ -4,7 +4,7 @@
 // falla y saca el aviso de abajo (con «Deshacer» cuando se puede).
 import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { alargarMesa, cambiarReserva, devolverMesa, fijarMesas, marcarEstado, recuperarReserva } from "@/actions/motor";
+import { alargarMesa, cambiarReserva, devolverMesa, fijarMesas, intercambiarMesas, marcarEstado, recuperarReserva } from "@/actions/motor";
 import type { AccionCola, Ocupante } from "@/lib/sala";
 import { hayConexion, llamar } from "./conexion";
 import { apuntarEnCola, enCola, enviarCola, quitarDeCola } from "./cola";
@@ -210,6 +210,8 @@ export function useAcciones() {
       return ok;
     },
     fijar,
+    /** Cambia de mesa dos reservas, una por otra */
+    intercambiar: (a: Parameters<typeof intercambiarMesas>[0], b: Parameters<typeof intercambiarMesas>[1]) => hacer(() => intercambiarMesas(a, b)),
     /** Se quiso pasar a alguien ya sentado a una mesa donde siguen otros */
     choque,
     dejarChoque: () => setChoque(null),

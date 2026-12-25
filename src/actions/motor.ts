@@ -91,6 +91,33 @@ export async function fijarMesas(input: {
   return { ok: true };
 }
 
+/**
+ * Cambia de mesa dos reservas a la vez (una por otra). Si la segunda no se puede guardar, la primera
+ * vuelve a donde estaba: nunca se queda el cambio a medias.
+ */
+export async function intercambiarMesas(
+  a: { tipo: TipoReserva; id: string; mesas: string[] },
+  b: { tipo: TipoReserva; id: string; mesas: string[] },
+): Promise<{ ok: boolean; error?: string }> {
+  await requireSala();
+  for (const x of [a, b]) {
+    if (!UUID_RE.test(x?.id) || (x.tipo !== "app" && x.tipo !== "externa") || !Array.isArray(x.mesas) || !x.mesas.length) return { ok: false, error: "datos" };
+    if (!x.mesas.every((m) => MESAS_VALIDAS.has(m))) return { ok: false, error: "mesa_desconocida" };
+  }
+  if (a.id === b.id || a.mesas.some((m) => b.mesas.includes(m))) return { ok: false, error: "datos" };
+  const [fa, fb] = await Promise.all([leerFila(a.tipo, a.id), leerFila(b.tipo, b.id)]);
+  if (!fa || !fb || fa.fecha !== fb.fecha || !enPie(a.tipo).includes(fa.estado) || !enPie(b.tipo).includes(fb.estado)) return { ok: false, error: "estado_cambiado" };
+  const ra = await guardarFila(tablaDe(a.tipo), a.id, { mesas_fijadas: a.mesas }, { estados: enPie(a.tipo) });
+  if (ra.error || !ra.n) return { ok: false, error: ra.error ?? "estado_cambiado" };
+  const rb = await guardarFila(tablaDe(b.tipo), b.id, { mesas_fijadas: b.mesas }, { estados: enPie(b.tipo) });
+  if (rb.error || !rb.n) {
+    await guardarFila(tablaDe(a.tipo), a.id, { mesas_fijadas: fa.mesas_fijadas ?? null });
+    return { ok: false, error: rb.error ?? "estado_cambiado" };
+  }
+  refrescar();
+  return { ok: true };
+}
+
 /** Reserva de TheFork (u otra que no entra por la app) metida a mano en el planning. */
 export type PagoReserva = "sin_senal" | "pendiente" | "pagado";
 const PAGOS = new Set<PagoReserva>(["sin_senal", "pendiente", "pagado"]);

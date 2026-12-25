@@ -369,3 +369,80 @@ export function reservasNuevas<T extends { creada: string | null; fuente: string
 export function diaAlQueSaltar(hoyAlMontar: string, hoyAhora: string, fechaVista: string): string | null {
   return hoyAhora !== hoyAlMontar && fechaVista === hoyAlMontar ? hoyAhora : null;
 }
+
+// ── Mover reservas arrastrándolas ──
+
+/** Qué pasa si se suelta una reserva en una mesa del planning. */
+export type Destino<R> =
+  | { tipo: "igual" }
+  /** Se queda en esas mesas (si no caben en una, se le junta la de al lado) */
+  | { tipo: "libre"; mesas: string[]; nombre: string }
+  /** Hay otra reserva a esa hora: se pueden cambiar una por otra */
+  | { tipo: "cambio"; mesas: string[]; nombre: string; con: R; suyas: string[]; suyo: string }
+  /** Ahí siguen sentados */
+  | { tipo: "sentados"; nombre: string; con: R }
+  /** Ocupada, y no se pueden cambiar una por otra */
+  | { tipo: "ocupada"; nombre: string; quienes: R[] }
+  | { tipo: "no_caben" };
+
+type EnHora = { inicio: number; duracion: number };
+const mismas = (a: string[], b: string[]) => a.length === b.length && a.every((m) => b.includes(m));
+const coinciden = (a: EnHora, b: EnHora) => a.inicio < b.inicio + b.duracion && b.inicio < a.inicio + a.duracion;
+
+export function destinoAlSoltar<R extends ConMesa>(
+  r: R,
+  mesa: string,
+  reservas: R[],
+  opciones: { mesas: string[]; nombre: string; max: number }[],
+  orden: string[],
+): Destino<R> {
+  if (r.opcion?.mesas.includes(mesa)) return { tipo: "igual" };
+  const quienes = (mesas: string[], x: R, menos: string[] = []) =>
+    reservas.filter((o) => o.id !== x.id && !menos.includes(o.id) && !o.terminada && o.opcion?.mesas.some((m) => mesas.includes(m)) && coinciden(o, x));
+  // Las menos mesas posibles, seguidas y, si hay que juntar, hacia abajo desde donde se suelta
+  const saltos = (mesas: string[]) => {
+    const i = mesas.map((m) => orden.indexOf(m));
+    return Math.max(...i) - Math.min(...i) + 1 - mesas.length;
+  };
+  const caben = opciones.filter((o) => o.mesas.includes(mesa) && o.max >= r.personas);
+  if (!caben.length) return { tipo: "no_caben" };
+  const n = Math.min(...caben.map((o) => o.mesas.length));
+  const cand = caben
+    .filter((o) => o.mesas.length === n)
+    .sort((a, b) => saltos(a.mesas) - saltos(b.mesas) || Number(a.mesas[0] !== mesa) - Number(b.mesas[0] !== mesa) || a.max - b.max);
+  const libre = cand.find((o) => saltos(o.mesas) === 0 && !quienes(o.mesas, r).length) ?? cand.find((o) => !quienes(o.mesas, r).length);
+  if (libre) return { tipo: "libre", mesas: libre.mesas, nombre: libre.nombre };
+
+  const o = cand[0];
+  const ahi = quienes(o.mesas, r);
+  const sentados = ahi.find((x) => x.estado === "llegado");
+  if (sentados) return { tipo: "sentados", nombre: o.nombre, con: sentados };
+  if (ahi.length === 1 && r.opcion) {
+    const con = ahi[0];
+    // La otra pasa a las mesas que deja esta (si comparten alguna, a las que quedan)
+    const quedan = r.opcion.mesas.filter((m) => !o.mesas.includes(m));
+    const mias = opciones.find((x) => mismas(x.mesas, quedan));
+    if (mias && mias.max >= con.personas && !quienes(mias.mesas, con, [r.id]).length) {
+      return { tipo: "cambio", mesas: o.mesas, nombre: o.nombre, con, suyas: mias.mesas, suyo: mias.nombre };
+    }
+  }
+  return { tipo: "ocupada", nombre: o.nombre, quienes: ahi };
+}
+
+/** Reservas que llegan en menos de `ventana` minutos y en su mesa sigue sentada otra gente. */
+export function mesasPilladas<R extends ConMesa>(reservas: R[], ahoraMin: number, ventana = 30): { espera: R; sentados: R; mesa: string }[] {
+  const out: { espera: R; sentados: R; mesa: string }[] = [];
+  for (const espera of reservas) {
+    if (espera.estado === "llegado" || !espera.opcion) continue;
+    if (espera.inicio > ahoraMin + ventana || espera.inicio + espera.duracion <= ahoraMin) continue;
+    for (const s of reservas) {
+      if (s.estado !== "llegado" || s.terminada || !s.opcion || s.inicio > ahoraMin || !coinciden(s, espera)) continue;
+      const mesa = espera.opcion.mesas.find((m) => s.opcion!.mesas.includes(m));
+      if (mesa) {
+        out.push({ espera, sentados: s, mesa });
+        break;
+      }
+    }
+  }
+  return out.sort((a, b) => a.espera.inicio - b.espera.inicio);
+}
