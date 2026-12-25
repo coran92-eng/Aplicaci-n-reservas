@@ -4,7 +4,7 @@
 // falla y saca el aviso de abajo (con «Deshacer» cuando se puede).
 import { useCallback, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
-import { alargarMesa, cambiarReserva, devolverMesa, fijarMesas, intercambiarMesas, marcarEstado, recuperarReserva } from "@/actions/motor";
+import { alargarMesa, cambiarReserva, devolverMesa, estirarReserva, fijarMesas, intercambiarMesas, marcarEstado, recuperarReserva } from "@/actions/motor";
 import type { AccionCola, Ocupante } from "@/lib/sala";
 import { hayConexion, llamar } from "./conexion";
 import { apuntarEnCola, enCola, enviarCola, quitarDeCola } from "./cola";
@@ -29,6 +29,7 @@ export const GRUPO_A_MANO = "Es un grupo grande: ponle mesas en Grupos grandes";
 
 const MENSAJES: Record<string, string> = {
   mesa_desconocida: "Esa mesa no existe.",
+  hueco_ocupado: "Ahí ya hay otra reserva: no se ha cambiado nada.",
   estado_cambiado: "Esa reserva ya había cambiado desde otro sitio. La recargo.",
   no_es_hoy: "Eso solo se puede hacer con las reservas de hoy.",
   por_aprobar: "Aún está por aprobar: eso lo hace el administrador.",
@@ -210,6 +211,8 @@ export function useAcciones() {
       return ok;
     },
     fijar,
+    /** Las bolitas del planning: más tiempo o más mesas (duración null = la normal) */
+    estirar: (r: Quien, mesas: string[], duracion: number | null) => hacer(() => estirarReserva({ tipo: r.tipo, id: r.id, mesas, duracion })),
     /** Cambia de mesa dos reservas, una por otra */
     intercambiar: (a: Parameters<typeof intercambiarMesas>[0], b: Parameters<typeof intercambiarMesas>[1]) => hacer(() => intercambiarMesas(a, b)),
     /** Se quiso pasar a alguien ya sentado a una mesa donde siguen otros */

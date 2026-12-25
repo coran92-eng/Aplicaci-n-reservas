@@ -3,7 +3,7 @@
 // La ficha de una reserva: llegada, mesa, cambiar, cancelar, menú y pago.
 import { useState } from "react";
 import Link from "next/link";
-import { Check, Pencil, Phone, Trash2 } from "lucide-react";
+import { Check, MoveHorizontal, Pencil, Phone, Trash2 } from "lucide-react";
 import { guardarDetalles } from "@/actions/motor";
 import type { PlanningData, PlanningReserva } from "@/components/admin/PlanningBoard";
 import { avisosDe, horaSalida, minutosTarde, notasEditables, sinAvisosSistema, type AvisoTurno } from "@/lib/sala";
@@ -27,6 +27,7 @@ export function Ficha({
   acciones,
   onLlegar,
   onCerrar,
+  onEstirar,
 }: {
   r: PlanningReserva;
   data: PlanningData;
@@ -36,6 +37,8 @@ export function Ficha({
   acciones: Acciones;
   onLlegar: (r: PlanningReserva) => void;
   onCerrar: () => void;
+  /** Sacarla en el planning con las bolitas (sin esto, no sale el botón) */
+  onEstirar?: () => void;
 }) {
   const [abierto, setAbierto] = useState<null | "cambiar" | "cancelar">(null);
   const fijar = (mesas: string[] | null) => void acciones.fijar(r, mesas).then((ok) => ok && onCerrar());
@@ -131,6 +134,11 @@ export function Ficha({
           >
             No vino
           </BotonConfirmar>
+        )}
+        {onEstirar && (
+          <button type="button" className={BTN} onClick={onEstirar}>
+            <MoveHorizontal className="h-5 w-5" aria-hidden="true" /> Más tiempo o más mesas
+          </button>
         )}
         {r.tipo === "app" && data.rol === "admin" && (
           <Link href={`/admin/dia/${data.fecha}`} className={BTN}>

@@ -17,7 +17,7 @@ import {
   type FuenteReserva,
   type Ocupante,
 } from "@/lib/motor-db";
-import { coincideBusqueda, partirNombre } from "@/lib/sala";
+import { coincideBusqueda, ocupacionReal, partirNombre, quienesHay, type Trozo } from "@/lib/sala";
 import { franjasReservables, leerCierres } from "@/lib/horario";
 import { guardarPrivado, leerPrivado } from "@/lib/sala-pin";
 import { avisarCambio, avisarCancelacion, emailReal, reiniciarAvisos } from "@/lib/avisos-cliente";
@@ -749,6 +749,96 @@ function horasCercanasConMesa(dia: DiaMotor, personas: number, desde: number, so
   return buenas.sort((a, b) => a.m - b.m).map((c) => c.s);
 }
 
+const duracionValida = (d: unknown): d is number => typeof d === "number" && Number.isInteger(d) && d >= 15 && d <= 600;
+
+/** Quién ocupa esas mesas a esa hora, según el planning de ahora mismo (sin contar a `menosId`). */
+async function quienesEn(fecha: string, trozo: Trozo, menosId?: string): Promise<string[]> {
+  const dia = await cargarDia(fecha);
+  const { asignacion } = asignar(dia.reservas, dia.opciones);
+  const puestas = dia.reservas.map((r) => {
+    const o = asignacion.get(r.id);
+    return { ...r, opcion: o ? { mesas: o.mesas } : null };
+  });
+  return quienesHay(trozo, puestas, menosId).map((r) => r.id);
+}
+
+/**
+ * Reserva creada tocando un hueco del planning: va a esas mesas y con esa duración. Si mientras tanto
+ * se ha ocupado, no se guarda.
+ */
+export async function crearEnHueco(input: {
+  fecha: string;
+  hora: string;
+  personas: number;
+  mesas: string[];
+  duracion: number;
+  nombre?: string;
+  telefono?: string;
+  notas?: string;
+}): Promise<{ ok: boolean; id?: string; error?: string }> {
+  await requireSala();
+  if (!FECHA_RE.test(input.fecha) || !HORA_RE.test(input.hora) || !personasValidas(input.personas) || !duracionValida(input.duracion)) return { ok: false, error: "datos" };
+  if (!input.mesas.length || !input.mesas.every((m) => MESAS_VALIDAS.has(m))) return { ok: false, error: "mesa_desconocida" };
+  if ((await quienesEn(input.fecha, { mesas: input.mesas, inicio: minutos(input.hora), duracion: input.duracion })).length) return { ok: false, error: "hueco_ocupado" };
+  const cfg = await leerConfigMotor(createServiceClient());
+  const id = randomUUID();
+  const { error } = await createServiceClient()
+    .from("reservas_externas")
+    .insert({
+      id,
+      fuente: "otra",
+      fecha: input.fecha,
+      hora: input.hora + ":00",
+      personas: input.personas,
+      nombre: limpiaTexto(input.nombre, 80) ?? "Sin nombre",
+      telefono: limpiaTexto(input.telefono, 40),
+      notas: limpiaTexto(input.notas, 500),
+      estado: "confirmada",
+      mesas_fijadas: input.mesas,
+      // Con la duración normal no se guarda nada: así sigue a la de Ajustes
+      ...(input.duracion === duracionPorHora(input.hora, cfg.duraciones) ? {} : { duracion_min: input.duracion, ...SIN_SALIDA_018 }),
+    });
+  if (error) return { ok: false, error: error.message };
+  refrescar();
+  return { ok: true, id };
+}
+
+/**
+ * Alarga o acorta una reserva y le da más o menos mesas (las bolitas del planning). No cambia la hora
+ * de llegada. `null` en duración: la normal de su hora. No se guarda si choca con otra que antes no estorbaba.
+ */
+export async function estirarReserva(input: { tipo: TipoReserva; id: string; mesas: string[]; duracion: number | null }): Promise<{ ok: boolean; error?: string }> {
+  await requireSala();
+  if (!UUID_RE.test(input.id) || (input.duracion !== null && !duracionValida(input.duracion))) return { ok: false, error: "datos" };
+  if (!input.mesas.length || !input.mesas.every((m) => MESAS_VALIDAS.has(m))) return { ok: false, error: "mesa_desconocida" };
+  const fila = await leerFila(input.tipo, input.id);
+  if (!fila || !enPie(input.tipo).includes(fila.estado)) return { ok: false, error: "estado_cambiado" };
+  const dia = await cargarDia(fila.fecha);
+  const yo = dia.reservas.find((r) => r.id === input.id);
+  if (!yo || yo.terminada) return { ok: false, error: "estado_cambiado" };
+  const suyas = asignar(dia.reservas, dia.opciones).asignacion.get(yo.id)?.mesas ?? [];
+  const ya = new Set(await quienesEn(fila.fecha, { mesas: suyas, inicio: yo.inicio, duracion: yo.duracion }, yo.id));
+  // Lo que ocuparía de verdad: quien está sentado, desde que llegó y como poco hasta ahora
+  const hora = fila.hora.slice(0, 5);
+  const ocupara = ocupacionReal(
+    { estado: fila.estado, inicio: minutos(hora), duracion: input.duracion ?? duracionPorHora(hora, dia.cfg.duraciones), terminada: false },
+    fila.fecha === fechaServicioBarcelona() ? minutosServicioAhora() : null,
+  );
+  const nuevos = await quienesEn(fila.fecha, { mesas: input.mesas, inicio: ocupara.inicio, duracion: ocupara.duracion }, yo.id);
+  if (nuevos.some((id) => !ya.has(id))) return { ok: false, error: "hueco_ocupado" };
+  const r = await guardarFila(
+    tablaDe(input.tipo),
+    input.id,
+    { mesas_fijadas: input.mesas, duracion_min: input.duracion },
+    // Sin la migración 018 una duración apuntada significa «se han ido»: dejaría la mesa libre al sentarse
+    { estados: enPie(input.tipo), con018: SIN_SALIDA_018, exige018: input.duracion !== null },
+  );
+  if (r.error) return { ok: false, error: r.error };
+  if (!r.n) return { ok: false, error: "estado_cambiado" };
+  refrescar();
+  return { ok: true };
+}
+
 /** Sienta a un grupo sin reserva en esas mesas: queda apuntado como «sin reserva» y llegado. */
 export async function sentarSinReserva(input: {
   fecha: string;
@@ -756,6 +846,8 @@ export async function sentarSinReserva(input: {
   personas: number;
   mesas: string[];
   nombre?: string;
+  /** Si no es la normal de esa hora */
+  duracion?: number;
 }): Promise<{ ok: boolean; id?: string; error?: string; ocupante?: Ocupante }> {
   await requireSala();
   if (!FECHA_RE.test(input.fecha) || !HORA_RE.test(input.hora) || !personasValidas(input.personas)) {
@@ -785,6 +877,7 @@ export async function sentarSinReserva(input: {
     estado: "llegado" as const,
     idioma: "es" as const,
     mesas_fijadas: input.mesas,
+    ...(duracionValida(input.duracion) ? { duracion_min: input.duracion, ...SIN_SALIDA_018 } : {}),
   };
   const { error } = await sc.from("reservas").insert(fila);
   if (error) return { ok: false, error: error.message };

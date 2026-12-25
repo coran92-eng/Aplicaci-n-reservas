@@ -446,3 +446,28 @@ export function mesasPilladas<R extends ConMesa>(reservas: R[], ahoraMin: number
   }
   return out.sort((a, b) => a.espera.inicio - b.espera.inicio);
 }
+
+// ── Estirar reservas y crear en un hueco ──
+
+export type Trozo = { mesas: string[]; inicio: number; duracion: number };
+
+/** Las reservas que ya están en alguna de esas mesas a esa hora (las que se han ido no cuentan). */
+export function quienesHay<R extends ConMesa>(t: Trozo, reservas: R[], menosId?: string): R[] {
+  return reservas.filter((x) => x.id !== menosId && !x.terminada && x.opcion?.mesas.some((m) => t.mesas.includes(m)) && coinciden(t, x)).sort((a, b) => a.inicio - b.inicio);
+}
+
+/**
+ * Mesas seguidas desde `fija` hasta `hasta` (posiciones en el planning). Si esa combinación no existe
+ * (la 27 y la 26 no se juntan, ni la 6 con la 7), se queda en la última que sí.
+ */
+export function estirarMesas(fija: number, hasta: number, orden: string[], opciones: { mesas: string[] }[]): string[] {
+  const paso = hasta >= fija ? 1 : -1;
+  for (let i = hasta; i !== fija; i -= paso) {
+    const mesas = orden.slice(Math.min(fija, i), Math.max(fija, i) + 1);
+    if (opciones.some((o) => mismas(o.mesas, mesas))) return mesas;
+  }
+  return [orden[fija]];
+}
+
+/** Minuto del planning, al cuarto de hora más cercano (o al de antes, para la hora de llegada). */
+export const alCuarto = (min: number, modo: "cerca" | "antes" = "cerca") => (modo === "cerca" ? Math.round(min / 15) : Math.floor(min / 15)) * 15;

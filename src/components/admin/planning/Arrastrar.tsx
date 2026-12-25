@@ -26,7 +26,7 @@ const laMesa = (nombre: string) => nombre.replace(/^Mesas/, "las mesas").replace
 function texto(d: D): string {
   switch (d.tipo) {
     case "igual":
-      return "Suéltala en otra mesa";
+      return "· llévala a otra mesa, o suéltala para estirarla";
     case "libre":
       return `→ ${d.nombre}`;
     case "cambio":
@@ -43,11 +43,17 @@ function texto(d: D): string {
 export function ZonaArrastrar({
   data,
   acciones,
+  onCoger,
+  onQuieta,
   onMovida,
   children,
 }: {
   data: PlanningData;
   acciones: Acciones;
+  /** Se empieza a mover una (fuera lo que hubiera a medias) */
+  onCoger: () => void;
+  /** Se ha levantado y soltado en su sitio: salen las bolitas para estirarla */
+  onQuieta: (r: PlanningReserva) => void;
   /** Dónde se ven ya mientras se guarda (null = como estaban) */
   onMovida: (cambios: Record<string, string[]> | null) => void;
   children: React.ReactNode;
@@ -95,9 +101,10 @@ export function ZonaArrastrar({
     setEnMano(null);
     if (!m) return;
     const { r, destino: d } = m;
-    if (d.tipo === "libre") void mover(r, d.mesas, d.nombre);
+    if (d.tipo === "igual") onQuieta(r);
+    else if (d.tipo === "libre") void mover(r, d.mesas, d.nombre);
     else if (d.tipo === "cambio") setPregunta({ r, d });
-    else if (d.tipo !== "igual") acciones.avisar(`${r.nombre} se queda donde estaba. ${texto(d)}.`, { tono: "mal" });
+    else acciones.avisar(`${r.nombre} se queda donde estaba. ${texto(d)}.`, { tono: "mal" });
   };
 
   return (
@@ -111,6 +118,7 @@ export function ZonaArrastrar({
         autoScroll={{ threshold: { x: 0, y: 0.1 }, acceleration: 6, canScroll: (el) => el === document.scrollingElement }}
         onDragStart={(e) => {
           navigator.vibrate?.(15);
+          onCoger();
           setEnMano(destino(String(e.active.id), null));
         }}
         onDragOver={(e) => setEnMano(destino(String(e.active.id), e.over ? String(e.over.id) : null))}
@@ -156,13 +164,32 @@ export function ZonaArrastrar({
 }
 
 /** La fila de una mesa: aquí se puede soltar. Se ilumina con todas las mesas que ocuparía la reserva. */
-export function FilaMesa({ mesa, className, style, children }: { mesa: string; className: string; style: React.CSSProperties; children: React.ReactNode }) {
+export function FilaMesa({
+  mesa,
+  className,
+  style,
+  onHueco,
+  children,
+}: {
+  mesa: string;
+  className: string;
+  style: React.CSSProperties;
+  /** Se ha tocado un sitio vacío, a tantos píxeles del principio de la fila */
+  onHueco?: (x: number) => void;
+  children: React.ReactNode;
+}) {
   const { setNodeRef, isOver } = useDroppable({ id: mesa });
   const enMano = useContext(EnManoCtx);
   const d = enMano?.destino;
   const marca = !d || d.tipo === "igual" ? "" : bien(d) && "mesas" in d && d.mesas.includes(mesa) ? (d.tipo === "libre" ? "bg-libre-fondo" : "bg-llega-fondo") : isOver && !bien(d) ? "bg-tarde-fondo" : "";
   return (
-    <div ref={setNodeRef} data-fila={mesa} className={`${className} ${marca}`} style={style}>
+    <div
+      ref={setNodeRef}
+      data-fila={mesa}
+      className={`${className} ${marca} ${onHueco ? "cursor-cell" : ""}`}
+      style={style}
+      onClick={(e) => e.target === e.currentTarget && onHueco?.(e.clientX - e.currentTarget.getBoundingClientRect().left)}
+    >
       {children}
     </div>
   );

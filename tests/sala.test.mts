@@ -5,7 +5,10 @@ import { register } from "node:module";
 
 register("./_resolver.mjs", import.meta.url);
 const {
+  alCuarto,
   coincideBusqueda,
+  estirarMesas,
+  quienesHay,
   destinoAlSoltar,
   mesasPilladas,
   emailPendiente,
@@ -329,5 +332,32 @@ test("al sentar en mesas juntadas sin red, sale el número de la mesa, no su id"
     assert.deepEqual(mesasPilladas([s, e], 20 * 60 + 40).map((x) => [x.espera.id, x.sentados.id, x.mesa]), [["e", "s", "5"]]);
     assert.equal(mesasPilladas([{ ...s, terminada: true }, e], 20 * 60 + 40).length, 0);
     assert.equal(mesasPilladas([{ ...s, duracion: 100 }, e], 20 * 60 + 40).length, 0); // se van antes
+  });
+
+  test("tocar un hueco: cuarto de hora de antes; estirar: el más cercano", () => {
+    assert.equal(alCuarto(21 * 60 + 14, "antes"), 21 * 60);
+    assert.equal(alCuarto(21 * 60 + 8), 21 * 60 + 15);
+    assert.equal(alCuarto(21 * 60 + 7), 21 * 60);
+  });
+
+  test("estirar a más mesas: solo las que se pueden juntar", () => {
+    const de = (m: string) => orden.indexOf(m);
+    const e = (fija: string, hasta: string) => estirarMesas(de(fija), de(hasta), orden, ops).join();
+    assert.equal(e("4", "5"), "4,5");
+    assert.equal(e("4", "4"), "4"); // y volver a una sola
+    assert.equal(e("5", "3"), "3,4,5"); // hacia arriba
+    assert.equal(e("4", "7A"), "4,5,6"); // la 7 no se junta con la 6
+    assert.equal(e("7A", "7B"), "7A,7B");
+    assert.equal(e("8", "9"), "8"); // la 27 y la 26 no se juntan
+    assert.equal(e("13", "9"), "10,11,12,13");
+  });
+
+  test("con quién choca un hueco o una reserva estirada", () => {
+    const m = G("m", ["5"], 2), dos = G("d", ["4", "5"], 4, 19, { duracion: 90 }), ido = G("i", ["5"], 2, 21, { estado: "llegado", terminada: true });
+    const hay = (mesas: string[], inicio: number, duracion: number, menos?: string) => quienesHay({ mesas, inicio, duracion }, [m, dos, ido], menos).map((x) => x.id).join();
+    assert.equal(hay(["4", "5"], 20 * 60, 90), "d,m");
+    assert.equal(hay(["4", "5"], 20 * 60 + 30, 30), ""); // justo entre las dos
+    assert.equal(hay(["4"], 21 * 60, 135), "");
+    assert.equal(hay(["5"], 21 * 60, 200, "m"), ""); // ella misma no cuenta, ni los que se han ido
   });
 }

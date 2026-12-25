@@ -40,6 +40,7 @@ import { AvisoNuevas, useReservasNuevas } from "@/components/admin/planning/Rese
 import { Toasts } from "@/components/admin/planning/Toasts";
 import { Ventana } from "@/components/admin/planning/piezas";
 import { BarraReserva, FilaMesa, ZonaArrastrar } from "@/components/admin/planning/Arrastrar";
+import { Estirar, huecoEn, type Hueco } from "@/components/admin/planning/Estirar";
 import { useAcciones } from "@/components/admin/planning/useAcciones";
 import { MesaOcupada } from "@/components/admin/planning/MesaOcupada";
 import { NoCabe } from "@/components/admin/planning/NoCabe";
@@ -285,6 +286,9 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
   const [selId, setSelId] = useState<string | null>(null);
   const [llegadaId, setLlegadaId] = useState<string | null>(null);
   const [alta, setAlta] = useState(false);
+  // En el cuadrante: una reserva nueva a medio poner, o una con las bolitas para estirarla
+  const [hueco, setHueco] = useState<Hueco | null>(null);
+  const [estiraId, setEstiraId] = useState<string | null>(null);
   const [donde, setDonde] = useState<null | "abierto" | "cerrado">(null);
   const [cerrando, setCerrando] = useState(false);
   const [elegirDia, setElegirDia] = useState(false);
@@ -298,7 +302,12 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
     const m = leerLocal("cdm-modo") as Modo | null;
     if (m && MODOS.some((x) => x.id === m) && (m !== "ahora" || esHoy)) setModo(m);
   }, [esHoy]);
+  const dejarDeEstirar = useCallback(() => {
+    setHueco(null);
+    setEstiraId(null);
+  }, []);
   const cambiarModo = (m: Modo) => {
+    dejarDeEstirar();
     setModo(m);
     guardarLocal("cdm-modo", m);
   };
@@ -361,6 +370,13 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
     cerrarFicha();
   }, [selId, sel, selCerrada, pedida, avisar, cerrarFicha]);
   const abrir = (r: PlanningReserva) => setSelId(r.id);
+  const estira = estiraId ? (data.reservas.find((r) => r.id === estiraId && r.opcion && !r.terminada) ?? null) : null;
+  const estirar = (r: PlanningReserva) => {
+    cerrarFicha();
+    cambiarModo("planning");
+    if (r.inicio < VISTAS[vista].ini || r.inicio >= VISTAS[vista].fin) setVista("todo");
+    setEstiraId(r.id);
+  };
   const abrirEn = (fecha: string, id: string) => {
     if (fecha === delServidor.fecha) setSelId(id);
     else void irA(`/admin/planning/${fecha}?reserva=${id}`);
@@ -658,12 +674,18 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
 
       {!pasado && (
         <p className="mt-2 text-base text-cdm-gris print:hidden">
-          <b className="text-cdm-tinta">Para cambiar de mesa:</b> mantén el dedo sobre la reserva y arrástrala.{esHoy && " Durante el turno, la app no mueve a nadie."}
+          <b className="text-cdm-tinta">Para cambiar de mesa:</b> mantén el dedo sobre la reserva y arrástrala. Si la sueltas en su sitio, salen las bolitas para darle más tiempo o más mesas. <b className="text-cdm-tinta">Para apuntar una:</b> toca un hueco.{esHoy && " Durante el turno, la app no mueve a nadie."}
         </p>
       )}
 
       {/* Cuadrante: mesas × horas */}
-      <ZonaArrastrar data={data} acciones={acciones} onMovida={setMovidas}>
+      <ZonaArrastrar
+        data={data}
+        acciones={acciones}
+        onMovida={setMovidas}
+        onCoger={dejarDeEstirar}
+        onQuieta={(r) => setEstiraId(r.id)}
+      >
       <div className={`mt-2 overflow-x-auto ${TARJETA}`}>
         <div style={{ width: ancho + COL_MESA }} className="relative">
           {/* Eje de horas */}
@@ -678,6 +700,20 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
             </div>
           </div>
 
+          {(hueco || estira) && (
+            <Estirar
+              key={estira?.id ?? "nueva"}
+              data={data}
+              ahoraMin={ahoraMin}
+              editando={estira ? { tipo: "reserva", r: estira } : { tipo: "nueva", h: hueco! }}
+              ini={ini}
+              fin={fin}
+              pxMin={PX_MIN}
+              acciones={acciones}
+              onHueco={setHueco}
+              onCerrar={dejarDeEstirar}
+            />
+          )}
           {data.mesas.map((mesa, i) => {
             const arriba = esArriba(mesa);
             const primeraDeZona = i === 0 || esArriba(data.mesas[i - 1]) !== arriba;
@@ -710,12 +746,25 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
                   >
                     {etiquetaMesa(mesa)}
                   </div>
-                  <FilaMesa mesa={mesa} className={`relative ${grande ? "h-16" : "h-12"}`} style={{ width: ancho }}>
+                  <FilaMesa
+                    mesa={mesa}
+                    className={`relative ${grande ? "h-16" : "h-12"}`}
+                    style={{ width: ancho }}
+                    onHueco={
+                      pasado
+                        ? undefined
+                        : (x) => {
+                            if (estira) return setEstiraId(null); // tocar fuera deja de estirar
+                            const h = huecoEn(mesa, ini + x / PX_MIN, data, ahoraMin);
+                            setHueco((antes) => (antes ? { ...antes, mesas: h.mesas, inicio: h.inicio, duracion: h.duracion } : h));
+                          }
+                    }
+                  >
                     {horasEje.map((m) => (
-                      <span key={m} className="absolute top-0 bottom-0 w-px bg-cdm-linea/70" style={{ left: (m - ini) * PX_MIN }} />
+                      <span key={m} className="pointer-events-none absolute top-0 bottom-0 w-px bg-cdm-linea/70" style={{ left: (m - ini) * PX_MIN }} />
                     ))}
                     {ahoraMin !== null && ahoraMin >= ini && ahoraMin <= fin && (
-                      <span className="absolute top-0 bottom-0 w-1 -translate-x-1/2 rounded-full bg-cdm-cobre z-[2]" style={{ left: (ahoraMin - ini) * PX_MIN }} />
+                      <span className="pointer-events-none absolute top-0 bottom-0 w-1 -translate-x-1/2 rounded-full bg-cdm-cobre z-[2]" style={{ left: (ahoraMin - ini) * PX_MIN }} />
                     )}
                     {barras.map(({ r, filas }) => {
                       const left = (Math.max(r.inicio, ini) - ini) * PX_MIN;
@@ -843,7 +892,7 @@ export function PlanningBoard({ data: delServidor }: { data: PlanningData }) {
           }}
         />
       )}
-      {sel && <Ficha key={sel.id} r={sel} data={data} ahoraMin={ahoraMin} turno={turnos[sel.id] ?? null} acciones={acciones} onLlegar={llegar} onCerrar={cerrarFicha} />}
+      {sel && <Ficha key={sel.id} r={sel} data={data} ahoraMin={ahoraMin} turno={turnos[sel.id] ?? null} acciones={acciones} onLlegar={llegar} onCerrar={cerrarFicha} onEstirar={!pasado && sel.opcion && !sel.terminada && !sel.grande ? () => estirar(sel) : undefined} />}
       {selCerrada && (
         <Ventana titulo={selCerrada.nombre} onCerrar={cerrarFicha}>
           <p className="text-lg text-cdm-tinta">
